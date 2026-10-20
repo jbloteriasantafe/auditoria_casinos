@@ -731,6 +731,17 @@ Route::group(['prefix' => 'importaciones', 'middleware' => 'tiene_permiso:ver_se
   Route::delete('eliminarBeneficios/{id_casino}/{id_tipo_moneda}/{anio}/{mes}', 'BeneficioController@eliminarBeneficios');
 });
 
+/**********
+Central de Importaciones: sube todos los archivos en un solo lugar y los reenvía al endpoint de cada módulo.
+'tiene_permiso' sin argumentos solo exige sesión; el superusuario se valida dentro del controller.
+***********/
+Route::group(['prefix' => 'centralImportaciones', 'middleware' => 'tiene_permiso'], function () {
+  Route::get('/', 'CentralImportacionesController@index');
+  Route::post('registrar', 'CentralImportacionesController@registrar');
+  Route::post('bitacora', 'CentralImportacionesController@bitacora');
+  Route::get('seguimiento', 'CentralImportacionesController@seguimiento');
+});
+
 Route::group(['prefix' => 'cotizacion', 'middleware' => 'tiene_permiso:cotizar_dolar_peso'], function () {
   Route::get('obtenerCotizaciones/{mes}', 'CotizacionController@obtenerCotizaciones');
   Route::post('guardarCotizacion', 'CotizacionController@guardarCotizacion');

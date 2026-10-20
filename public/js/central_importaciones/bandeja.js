@@ -1,0 +1,661 @@
+/*
+ * Central de Importaciones — Bandeja.
+ * Se sueltan archivos (sueltos o en ZIP), se emparejan con sus .md5, se detecta a dónde va cada uno,
+ * el usuario completa lo que falte y se importan (de a uno, en serie) contra el endpoint original.
+ */
+window.CI = window.CI || {};
+
+$(function () {
+  'use strict';
+  const CI = window.CI, C = CI.catalogo, D = window.CI_DATOS;
+  const TIPOS = C.TIPOS;
+
+  const filas = [];   // archivos importables (o no) de la bandeja
+  const hashes = [];  // archivos .md5 / .txt con un hash
+  let secuencia = 1;
+  let cola = null;    // {pendientes:[], total, hechas, cancelada}
+  // Las importaciones de a una también van en serie: contadores/producidos/mesas usan LOAD DATA sobre
+  // tablas temporales compartidas y dos envíos simultáneos podrían pisarse.
+  let cadena = Promise.resolve();
+  let enCadena = 0;
+
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const tamTxt = (b) => (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(0) + ' KB' : (b / 1048576).toFixed(1) + ' MB');
+  const casinoNombre = (id) => { const c = D.casinos.find((x) => x.id_casino == id); return c ? c.nombre : id; };
+  const platNombre = (id) => { const p = D.plataformas.find((x) => x.id_plataforma == id); return p ? p.nombre : id; };
+  const monedaTxt = (id) => (id == C.ARS ? 'ARS' : id == C.USD ? 'USD' : '');
+  const extDe = (n) => (n.includes('.') ? n.split('.').pop().toLowerCase() : '');
+  const sinExt = (n) => (n.includes('.') ? n.substring(0, n.lastIndexOf('.')) : n);
+
+  /* ===================== ingreso ===================== */
+  const $drop = $('#ciDrop'), $input = $('#ciInput');
+  const $inputCarpeta = $('#ciInputCarpeta');
+  $drop.on('click', (e) => { if (!$(e.target).closest('#ciElegirCarpeta').length) $input.click(); });
+  $('#ciElegirCarpeta').on('click', (e) => { e.stopPropagation(); $inputCarpeta.click(); });
+  $input.on('change', function () { agregar(Array.from(this.files)); this.value = ''; });
+  // <input webkitdirectory>: cada archivo trae su ruta relativa ("prueba/bingo/csf/092926.csv")
+  $inputCarpeta.on('change', function () {
+    agregar(Array.from(this.files).map((f) => ({ file: f, ruta: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') })));
+    this.value = '';
+  });
+  $drop.on('dragover dragenter', (e) => { e.preventDefault(); $drop.addClass('over'); });
+  $drop.on('dragleave dragend drop', (e) => { e.preventDefault(); $drop.removeClass('over'); });
+  $drop.on('drop', async (e) => {
+    const dt = e.originalEvent.dataTransfer;
+    const entradas = Array.from(dt.items || []).map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null));
+    if (entradas.some((en) => en && en.isDirectory)) agregar(await leerEntradas(entradas.filter(Boolean)));
+    else agregar(Array.from(dt.files || []));
+  });
+
+  // Recorre carpetas soltadas (FileSystemEntry) de forma recursiva -> [{file, ruta}]
+  async function leerEntradas(entradas, ruta) {
+    const out = [];
+    for (const en of entradas) {
+      if (en.isFile) {
+        const file = await new Promise((res, rej) => en.file(res, rej));
+        out.push({ file, ruta: ruta || '' });
+      } else if (en.isDirectory) {
+        const lector = en.createReader();
+        let hijos = [], lote;
+        do { // readEntries devuelve de a ~100: hay que llamarlo hasta que venga vacío
+          lote = await new Promise((res, rej) => lector.readEntries(res, rej));
+          hijos = hijos.concat(lote);
+        } while (lote.length);
+        out.push(...await leerEntradas(hijos, ruta ? ruta + '/' + en.name : en.name));
+      }
+    }
+    return out;
+  }
+
+  // archivos: File[] (sueltos) o [{file, ruta}] (de una carpeta)
+  async function agregar(archivos) {
+    for (const a of archivos) {
+      const f = a.file || a;
+      await agregarUno(f.name, f, null, a.ruta || '');
+    }
+    emparejar();
+    render();
+  }
+
+  async function agregarUno(nombre, blob, contenedor, ruta) {
+    const ext = extDe(nombre);
+    if (ext === 'zip') {
+      try {
+        const internos = await CI.zip.leer(blob);
+        for (const a of internos) {
+          // Lo que sale de un ZIP hereda la carpeta del ZIP más su carpeta interna
+          const rutaInterna = (a.ruta || '').split('/').slice(0, -1).join('/');
+          await agregarUno(a.nombre, a.blob, contenedor ? contenedor + ' › ' + nombre : nombre, [ruta, rutaInterna].filter(Boolean).join('/'));
+        }
+      } catch (e) {
+        nuevaFila(nombre, blob, contenedor, { no: 'no_reconocido', avisos: ['No se pudo abrir el ZIP: ' + e.message] }, { ruta });
+      }
+      return;
+    }
+    // ¿Es un archivo de hash? (.md5 siempre; .txt solo si es chico y contiene solo un hash)
+    if (ext === 'md5' || (ext === 'txt' && blob.size < 400)) {
+      const texto = (await blob.text()).trim();
+      const h = interpretarHash(texto);
+      if (h || ext === 'md5') {
+        hashes.push(Object.assign({ id: secuencia++, nombre, contenedor, ruta: ruta || '', hash: null, nombreReferido: null, aviso: null, asignadoA: null, ignorado: false }, h || {}));
+        return;
+      }
+    }
+    nuevaFila(nombre, blob, contenedor, null, { ruta: ruta || '' });
+  }
+
+  // Contenido de un .md5/.txt recibido -> {hash, nombreReferido, aviso} o null.
+  //  - "hash" o "hash  nombre" (formato md5sum)
+  //  - 64 hex = el mismo MD5 dos veces pegado (así llegan los CIERRE de Mesas CME) -> se toma uno
+  //  - 64 hex distintos = SHA-256 (se compara contra el SHA-256 calculado)
+  function interpretarHash(texto) {
+    let m = texto.match(/^([0-9a-fA-F]{64})(?:\s+\*?(.+))?$/);
+    if (m) {
+      const h = m[1].toLowerCase();
+      if (h.substr(0, 32) === h.substr(32)) return { hash: h.substr(0, 32), nombreReferido: m[2] ? m[2].trim() : null, aviso: 'el .md5 trae el MD5 repetido dos veces' };
+      return { hash: h, nombreReferido: m[2] ? m[2].trim() : null, aviso: 'hash de 64 caracteres: se compara como SHA-256' };
+    }
+    m = texto.match(/^([0-9a-fA-F]{32})(?:\s+\*?(.+))?$/);
+    return m ? { hash: m[1].toLowerCase(), nombreReferido: m[2] ? m[2].trim() : null, aviso: null } : null;
+  }
+  // El hash recibido puede ser MD5 (32) o SHA-256 (64): se compara contra el que corresponda
+  const hashCoincide = (f) => {
+    if (!f.md5Recibido) return null;
+    const r = f.md5Recibido.toLowerCase();
+    return r.length === 64 ? r === f.sha256 : r === f.md5;
+  };
+
+  function nuevaFila(nombre, blob, contenedor, detForzada, extra) {
+    const fila = Object.assign({
+      id: secuencia++, nombre, blob, contenedor, ruta: '', ext: extDe(nombre),
+      md5: null, sha256: null, md5Recibido: null, md5RecibidoDe: null,
+      tipo: null, id_casino: null, id_plataforma: null, id_moneda: null, fecha: null,
+      avisos: [], no: null, muestra: null, generado: false,
+      fase: 'detectando', elegido: false, resultado: null,
+    }, extra || {});
+    filas.push(fila);
+    if (detForzada) {
+      fila.no = detForzada.no || null;
+      fila.avisos = detForzada.avisos || [];
+    }
+    // hashes y detección en paralelo; cada uno re-renderiza al terminar
+    CI.calcularHashes(blob).then((h) => {
+      fila.md5 = h.md5; fila.sha256 = h.sha256;
+      emparejar(); render();
+    }).catch((e) => { fila.avisos.push('No se pudo calcular el hash: ' + e.message); render(); });
+    if (!detForzada && !fila.generado) {
+      CI.detectar({ nombre, blob, ruta: fila.ruta }).then((d) => {
+        fila.no = d.no; fila.avisos = d.avisos; fila.muestra = d.muestra;
+        ['tipo', 'id_casino', 'id_plataforma', 'id_moneda', 'fecha'].forEach((k) => { if (fila[k] == null) fila[k] = d[k]; });
+        fila.fase = 'lista';
+        render();
+      }).catch((e) => { fila.fase = 'lista'; fila.avisos.push('Error al detectar: ' + e.message); render(); });
+    } else {
+      fila.fase = 'lista';
+    }
+    return fila;
+  }
+
+  /* ===================== emparejado de hashes ===================== */
+  function emparejar() {
+    const libres = () => filas.filter((f) => !f.md5Recibido && !f.no && !f.generado);
+    const asignar = (h, f) => { f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre + (h.aviso ? ' (' + h.aviso + ')' : ''); h.asignadoA = f.id; };
+    // Preferir la pareja de la misma carpeta y el mismo ZIP (evita cruces entre cro/ars y cro/usd)
+    const preferirContenedor = (h, cands) =>
+      cands.find((f) => f.ruta === h.ruta && f.contenedor === h.contenedor) || cands.find((f) => f.ruta === h.ruta) ||
+      cands.find((f) => f.contenedor === h.contenedor) || cands[0];
+
+    for (const h of hashes) {
+      if (h.asignadoA || h.ignorado || !h.hash) continue;
+      // Rosario MTM: "hash-CRO_ARS_Beneficio_....md5" / "hash_CRO_USD_....md5"
+      const base = sinExt(h.nombre).replace(/^hash[-_]/i, '');
+      let cands = [];
+      if (h.nombreReferido) cands = libres().filter((f) => f.nombre === h.nombreReferido);               // "hash  nombre"
+      if (!cands.length) cands = libres().filter((f) => f.nombre === base);                               // X.csv.md5
+      if (!cands.length) cands = libres().filter((f) => sinExt(f.nombre).toLowerCase() === base.toLowerCase()); // X.md5 ↔ X.csv
+      if (!cands.length) cands = libres().filter((f) => f.md5 && (f.md5 === h.hash || f.sha256 === h.hash)); // mismo contenido
+      if (cands.length) asignar(h, preferirContenedor(h, cands));
+    }
+  }
+
+  /* ===================== estados ===================== */
+  function faltantes(f) {
+    if (!f.tipo) return ['tipo'];
+    const req = TIPOS[f.tipo].requeridos, out = [];
+    if (req.includes('casino') && !f.id_casino) out.push('casino');
+    if (req.includes('destino') && !f.id_casino && !f.id_plataforma) out.push('casino/plataforma');
+    if (req.includes('moneda') && !f.id_moneda) out.push('moneda');
+    if (req.includes('fecha') && !f.fecha) out.push('fecha');
+    return out;
+  }
+
+  // Estado "de datos" (sin mirar fases de envío ni conflictos)
+  function estadoBase(f) {
+    if (f.no) return { e: 'noimporta', txt: C.NO_IMPORTA[f.no] || 'No se importa' };
+    if (f.fase === 'detectando') return { e: 'detectando', txt: 'Detectando…' };
+    if (!f.md5) return { e: 'detectando', txt: 'Calculando hash…' };
+    const falta = faltantes(f);
+    if (hashCoincide(f) === false) return { e: 'bloqueado', txt: 'Bloqueado: el hash no coincide' };
+    if (f.tipo && TIPOS[f.tipo].hashRecibido && !f.generado && !f.md5Recibido) return { e: 'bloqueado', txt: 'Bloqueado: falta hash recibido (.md5)' };
+    if (falta.length) return { e: 'incompleto', txt: 'Falta: ' + falta.join(', ') };
+    return { e: 'listo', txt: 'Listo' };
+  }
+
+  // Misma clave de caso: tipo + destino + período + moneda
+  function clave(f) {
+    const dest = f.tipo === 'ae_masiva' && f.id_plataforma ? 'p' + f.id_plataforma : 'c' + (f.id_casino || '');
+    return [f.tipo, dest, f.fecha || '', f.id_moneda || ''].join('|');
+  }
+
+  // Beneficios: cada archivo es el acumulado del mes a su fecha de corte e importar uno reemplaza todo el mes.
+  // Entre varios del mismo casino/moneda/mes alcanza con el más nuevo: los anteriores quedan descartados
+  // (se pueden volver a elegir con "Usar este").
+  function marcarAcumuladosSuperados() {
+    const grupos = {};
+    filas.forEach((f) => {
+      if (f.tipo !== 'mtm_beneficio' || !f.fecha || f.fase === 'descartado' || f._base.e === 'noimporta') return;
+      const k = [f.id_casino, f.id_moneda, f.fecha.substr(0, 7)].join('|');
+      (grupos[k] = grupos[k] || []).push(f);
+    });
+    Object.values(grupos).forEach((g) => {
+      if (g.length < 2) return;
+      const elegida = g.find((f) => f.elegidoAcumulado);
+      const ultima = elegida || g.reduce((a, b) => (b.fecha > a.fecha ? b : a));
+      g.forEach((f) => {
+        if (f === ultima || ['importado', 'importando', 'encola'].includes(f.fase)) return;
+        if (f._estado.e === 'listo' || f._estado.e === 'error') {
+          f._estado = { e: 'descartado', txt: `Superado: hay un acumulado ${elegida ? 'elegido' : 'más nuevo'} del mes (${ultima.nombre})`, acumulado: true };
+        }
+      });
+    });
+  }
+
+  // Calcula el estado visible de todas las filas, incluyendo conflictos y duplicados en la bandeja
+  function calcularEstados() {
+    const grupos = {};
+    filas.forEach((f) => {
+      f._base = estadoBase(f);
+      f._estado = f._base;
+      if (f.fase === 'descartado') f._estado = { e: 'descartado', txt: 'Descartado' };
+      else if (f.fase === 'encola') f._estado = { e: 'encola', txt: 'En cola' };
+      else if (f.fase === 'importando') f._estado = { e: 'importando', txt: 'Importando…' };
+      else if (f.fase === 'importado') f._estado = { e: 'importado', txt: 'Importado ✓' };
+      const participa = f.fase === 'importado' || (f.fase !== 'descartado' && ['listo'].includes(f._base.e));
+      // Sin período no hay "caso" identificable (maestro de máquinas, bingo/AE sin fecha): no se agrupan
+      const sinCaso = f.tipo === 'maquinas_masiva' || (!f.fecha && ['bingo', 'ae_masiva'].includes(f.tipo));
+      if (participa && !sinCaso) (grupos[clave(f)] = grupos[clave(f)] || []).push(f);
+    });
+    Object.values(grupos).forEach((g) => {
+      if (g.length < 2) return;
+      // Copias idénticas (mismo md5): se queda la primera (o la importada), las demás son duplicado
+      const porMd5 = {};
+      g.forEach((f) => { (porMd5[f.md5] = porMd5[f.md5] || []).push(f); });
+      Object.values(porMd5).forEach((mismas) => {
+        const keep = mismas.find((f) => f.fase === 'importado') || mismas[0];
+        mismas.forEach((f) => { if (f !== keep && f.fase !== 'importado') f._estado = { e: 'duplicado', txt: 'Duplicado (mismo contenido que ' + keep.nombre + ')' }; });
+      });
+      const distintos = Object.keys(porMd5);
+      if (distintos.length < 2) return;
+      // Contenido distinto para el mismo caso: no se elige automáticamente (Estándar común)
+      const elegida = g.find((f) => f.elegido);
+      g.forEach((f) => {
+        if (f._estado.e === 'duplicado' || f.fase === 'importado' || f.fase === 'importando' || f.fase === 'encola') return;
+        if (elegida) {
+          if (f.md5 !== elegida.md5) f._estado = { e: 'descartado', txt: 'Descartado (se eligió ' + elegida.nombre + ')' };
+        } else {
+          f._estado = { e: 'conflicto', txt: 'Conflicto: hay otro archivo del mismo caso con distinto contenido' };
+        }
+      });
+    });
+    marcarAcumuladosSuperados();
+    // El error de un envío se muestra, pero la fila sigue siendo reintentable si sus datos están completos
+    filas.forEach((f) => {
+      if (f.fase === 'error' && f._estado.e === 'listo') f._estado = { e: 'error', txt: 'Error', reintentable: true };
+      else if (f.fase === 'error' && !['conflicto', 'duplicado', 'descartado'].includes(f._estado.e)) f._estado = Object.assign({}, f._estado, { conError: true });
+    });
+  }
+
+  const importable = (f) => f._estado.e === 'listo' || (f._estado.e === 'error' && f._estado.reintentable);
+
+  /* ===================== render ===================== */
+  // Filtro de tipos
+  Object.keys(TIPOS).sort((a, b) => TIPOS[a].orden - TIPOS[b].orden).forEach((k) => {
+    $('#ciFiltroTipo').append(`<option value="${k}">${esc(TIPOS[k].etiqueta)}</option>`);
+  });
+  $('#ciFiltroTipo').append('<option value="_sin">Sin tipo</option>');
+  $('#ciFiltroTipo,#ciFiltroEstado').on('change', render);
+
+  function opcionesCasino(sel) {
+    return '<option value="">—</option>' + D.casinos.map((c) => `<option value="c${c.id_casino}" ${sel == 'c' + c.id_casino ? 'selected' : ''}>${esc(c.nombre)}</option>`).join('');
+  }
+  function opcionesDestino(f) {
+    const sel = f.id_plataforma ? 'p' + f.id_plataforma : f.id_casino ? 'c' + f.id_casino : '';
+    let html = opcionesCasino(sel);
+    if (f.tipo === 'ae_masiva') {
+      html += '<optgroup label="Plataformas">' + D.plataformas.map((p) => `<option value="p${p.id_plataforma}" ${sel == 'p' + p.id_plataforma ? 'selected' : ''}>${esc(p.nombre)}</option>`).join('') + '</optgroup>';
+    }
+    return html;
+  }
+
+  function filaHtml(f) {
+    const est = f._estado, def = f.tipo ? TIPOS[f.tipo] : null;
+    const bloqueada = ['importando', 'encola', 'importado'].includes(f.fase) || !!f.no;
+    const dis = bloqueada ? 'disabled' : '';
+    const falta = f.no ? [] : faltantes(f);
+    const cls = (campo) => (falta.includes(campo) ? 'falta' : '');
+
+    const sub = [f.ruta ? '<i class="fa fa-folder-o"></i> ' + esc(f.ruta) : '', f.contenedor ? '<i class="fa fa-file-archive-o"></i> ' + esc(f.contenedor) : '',
+      tamTxt(f.blob.size), f.generado ? 'generado en la central' : '']
+      .filter(Boolean).join(' · ');
+    const avisos = (f.avisos || []).concat(def && def.aviso ? [def.aviso] : []);
+    const avisosHtml = avisos.length ? '<ul class="ci-avisos">' + avisos.map((a) => `<li>${esc(a)}</li>`).join('') + '</ul>' : '';
+
+    const tipoSel = f.no ? `<span class="ci-sub">—</span>` :
+      `<select data-campo="tipo" class="${cls('tipo')}" ${dis}><option value="">— elegir —</option>` +
+      Object.keys(TIPOS).sort((a, b) => TIPOS[a].orden - TIPOS[b].orden).map((k) => `<option value="${k}" ${f.tipo === k ? 'selected' : ''}>${esc(TIPOS[k].etiqueta)}</option>`).join('') + '</select>';
+
+    const usaDestino = def && def.campos.includes('destino');
+    const destSel = f.no ? '' : `<select data-campo="destino" class="${cls(usaDestino ? 'casino/plataforma' : 'casino')}" ${dis}>${opcionesDestino(f)}</select>`;
+
+    const monSel = (!def || !def.campos.includes('moneda')) ? '<span class="ci-sub">—</span>' :
+      `<select data-campo="id_moneda" class="${cls('moneda')}" ${dis}><option value="">—</option>` +
+      D.monedas.map((m) => `<option value="${m.id}" ${f.id_moneda == m.id ? 'selected' : ''}>${esc(m.descripcion)}</option>`).join('') + '</select>';
+
+    const fechaInp = (!def || !def.campos.includes('fecha')) ? '<span class="ci-sub">—</span>' :
+      `<input type="date" data-campo="fecha" value="${esc(f.fecha || '')}" class="${cls('fecha')}" ${dis}>` +
+      (f.tipo === 'mtm_beneficio' ? '<div class="ci-sub">fecha de corte (acumulado del mes)</div>' : '');
+
+    let hashHtml = '<span class="ci-sub">—</span>';
+    if (!f.no) {
+      const coincide = f.md5 ? hashCoincide(f) : null;
+      hashHtml = `<div class="ci-hash ${coincide === true ? 'ok' : coincide === false ? 'mal' : ''}" title="MD5 calculado: ${esc(f.md5 || '')}\nSHA-256: ${esc(f.sha256 || '')}">` +
+        `calc: ${f.md5 ? esc(f.md5.substr(0, 12)) + '…' : '…'}${coincide === true ? ' ✓' : coincide === false ? ' ✗' : ''}</div>`;
+      if (f.generado) hashHtml += '<div class="ci-sub">generado: no requiere .md5</div>';
+      else hashHtml += `<input class="hash" data-campo="md5Recibido" placeholder="MD5 recibido" value="${esc(f.md5Recibido || '')}" ${dis}>` +
+        (f.md5RecibidoDe ? `<div class="ci-sub">de ${esc(f.md5RecibidoDe)}</div>` : '');
+    }
+
+    const res = f.resultado;
+    let msg = '';
+    if (est.e !== 'listo' && est.e !== 'importado' && est.e !== 'noimporta' && est.e !== 'detectando') msg += `<div class="ci-msg">${esc(est.txt)}</div>`;
+    if (res) {
+      msg += `<div class="ci-msg ${res.ok ? '' : 'err'}">${esc(res.mensaje || '')}</div>`;
+      if (res.detalle && res.detalle.length) msg += '<ul class="ci-detalle">' + res.detalle.map((d) => `<li>${esc(d)}</li>`).join('') + '</ul>';
+    }
+    const chipTxt = { listo: 'Listo', incompleto: 'Incompleto', bloqueado: 'Bloqueado', conflicto: 'Conflicto', duplicado: 'Duplicado',
+      descartado: 'Descartado', detectando: 'Detectando…', encola: 'En cola', importando: 'Importando…', importado: 'Importado ✓',
+      error: 'Error', noimporta: 'No se importa' }[est.e];
+    const chip = `<span class="ci-chip ${est.e}">${chipTxt}</span>` + (est.conError ? ' <span class="ci-chip error">error previo</span>' : '') +
+      (est.e === 'noimporta' ? `<div class="ci-msg">${esc(est.txt)}</div>` : '');
+
+    const acciones = [];
+    if (importable(f) && !cola) acciones.push(`<button class="ci-btn xs prim" data-acc="importar">${est.e === 'error' ? 'Reintentar' : 'Importar'}</button>`);
+    if (est.e === 'conflicto') acciones.push('<button class="ci-btn xs" data-acc="elegir">Usar este</button>');
+    if (est.e === 'descartado' && f.fase !== 'descartado') acciones.push('<button class="ci-btn xs" data-acc="elegir">Usar este</button>');
+    if (f.muestra && f.muestra.cabeza) acciones.push('<button class="ci-btn xs" data-acc="ver" title="Ver primeras líneas"><i class="fa fa-eye"></i></button>');
+    if (!['importando', 'encola'].includes(f.fase)) acciones.push('<button class="ci-btn xs" data-acc="quitar" title="Quitar de la bandeja"><i class="fa fa-times"></i></button>');
+
+    return `<tr data-id="${f.id}">
+      <td><div class="ci-nombre">${esc(f.nombre)}</div><div class="ci-sub">${sub}</div>${avisosHtml}</td>
+      <td>${tipoSel}</td><td>${destSel}</td><td>${monSel}</td><td>${fechaInp}</td><td>${hashHtml}</td>
+      <td>${chip}${msg}</td><td style="white-space:nowrap">${acciones.join(' ')}</td></tr>`;
+  }
+
+  function pasaFiltro(f) {
+    const ft = $('#ciFiltroTipo').val(), fe = $('#ciFiltroEstado').val();
+    if (ft === '_sin' && f.tipo) return false;
+    if (ft && ft !== '_sin' && f.tipo !== ft) return false;
+    const e = f._estado.e;
+    if (fe === 'listo' && e !== 'listo') return false;
+    if (fe === 'pendiente' && !['incompleto', 'bloqueado', 'conflicto'].includes(e)) return false;
+    if (fe === 'importado' && e !== 'importado') return false;
+    if (fe === 'error' && e !== 'error' && !f._estado.conError) return false;
+    if (fe === 'noimporta' && !['noimporta', 'duplicado', 'descartado'].includes(e)) return false;
+    return true;
+  }
+
+  function render() {
+    calcularEstados();
+    const $c = $('#ciCuerpo');
+    if (!filas.length) {
+      $c.html('<tr><td colspan="8" class="ci-vacio">Todavía no hay archivos en la bandeja.</td></tr>');
+    } else {
+      // Agrupado por tipo, en el orden de importación; sin tipo primero, los que no se importan al final
+      const grupoDe = (f) => (f.no || ['duplicado', 'descartado'].includes(f._estado.e) ? 'zz' : f.tipo ? String(TIPOS[f.tipo].orden).padStart(2, '0') : '00');
+      const orden = filas.filter(pasaFiltro).sort((a, b) =>
+        grupoDe(a).localeCompare(grupoDe(b)) || (a.fecha || '').localeCompare(b.fecha || '') || a.nombre.localeCompare(b.nombre));
+      let html = '', grupoAnt = null;
+      orden.forEach((f) => {
+        const g = grupoDe(f);
+        if (g !== grupoAnt) {
+          const titulo = g === 'zz' ? 'No se importan / descartados' : g === '00' ? 'Sin tipo: elegir a mano' : TIPOS[f.tipo].etiqueta;
+          html += `<tr class="grupo"><td colspan="8">${esc(titulo)}</td></tr>`;
+          grupoAnt = g;
+        }
+        html += filaHtml(f);
+      });
+      $c.html(html || '<tr><td colspan="8" class="ci-vacio">Ningún archivo coincide con el filtro.</td></tr>');
+    }
+    renderHuerfanos();
+    // Resumen y botones
+    const n = (e) => filas.filter((f) => f._estado.e === e).length;
+    const listos = filas.filter((f) => f._estado.e === 'listo').length;
+    const atencion = n('incompleto') + n('bloqueado') + n('conflicto');
+    $('#ciResumen').html(filas.length ? `<b>${filas.length}</b> archivos · <b>${listos}</b> listos · <b>${n('importado')}</b> importados · <b>${atencion}</b> requieren atención · <b>${n('error')}</b> con error` : '');
+    $('#ciImportarTodos').prop('disabled', !listos || !!cola || enCadena > 0);
+    $('#ciGenerarBeneficio').toggle(filas.some((f) => f.tipo === 'mtm_producido' && (f.id_casino == 1 || f.id_casino == 2) && !f.no && f.fase !== 'descartado'));
+  }
+
+  function renderHuerfanos() {
+    const libres = hashes.filter((h) => !h.asignadoA && !h.ignorado);
+    if (!libres.length) return $('#ciHuerfanos').empty();
+    const opciones = filas.filter((f) => !f.no && !f.generado && f.fase !== 'importado')
+      .map((f) => `<option value="${f.id}">${esc(f.nombre)}</option>`).join('');
+    $('#ciHuerfanos').html('<b><i class="fa fa-chain-broken"></i> Hashes sin archivo asociado</b>' + libres.map((h) =>
+      `<div class="item" data-hash="${h.id}"><span class="ci-hash">${h.ruta ? esc(h.ruta) + '/' : ''}${esc(h.nombre)}${h.contenedor ? ' (' + esc(h.contenedor) + ')' : ''}: ${h.hash ? esc(h.hash) : '<span style="color:#b91c1c">no contiene un MD5 válido</span>'}</span>` +
+      (h.hash ? `<select><option value="">asociar a…</option>${opciones}</select>` : '') +
+      '<button class="ci-btn xs" data-acc="ignorar-hash">Ignorar</button></div>').join(''));
+  }
+
+  /* ===================== edición ===================== */
+  function filaDe(el) { return filas.find((f) => f.id == $(el).closest('tr').data('id')); }
+
+  $('#ciCuerpo').on('change', '[data-campo]', function () {
+    const f = filaDe(this), campo = $(this).data('campo'), v = $(this).val();
+    if (!f) return;
+    if (campo === 'destino') {
+      f.id_casino = v && v[0] === 'c' ? +v.substr(1) : null;
+      f.id_plataforma = v && v[0] === 'p' ? +v.substr(1) : null;
+    } else if (campo === 'tipo') {
+      f.tipo = v || null;
+      if (f.tipo !== 'ae_masiva') f.id_plataforma = null;
+    } else if (campo === 'md5Recibido') {
+      const t = (v || '').trim();
+      const h = interpretarHash(t) || (t.match(/[0-9a-fA-F]{32}/) ? { hash: t.match(/[0-9a-fA-F]{32}/)[0].toLowerCase() } : null);
+      f.md5Recibido = h ? h.hash : (t ? t : null);
+      f.md5RecibidoDe = h ? 'cargado a mano' + (h.aviso ? ' (' + h.aviso + ')' : '') : null;
+    } else if (campo === 'id_moneda') {
+      f.id_moneda = v ? +v : null;
+    } else {
+      f[campo] = v || null;
+    }
+    if (f.fase === 'error') f.resultado = null; // al corregir, se limpia el error anterior
+    render();
+  });
+
+  $('#ciCuerpo').on('click', '[data-acc]', function () {
+    const f = filaDe(this), acc = $(this).data('acc');
+    if (!f) return;
+    if (acc === 'importar') importarUna(f);
+    else if (acc === 'quitar') {
+      filas.splice(filas.indexOf(f), 1);
+      hashes.forEach((h) => { if (h.asignadoA === f.id) h.asignadoA = null; });
+      render();
+    } else if (acc === 'elegir') {
+      if (f._estado.acumulado) {
+        filas.forEach((o) => { if (o.tipo === 'mtm_beneficio' && o.id_casino === f.id_casino && o.id_moneda === f.id_moneda) o.elegidoAcumulado = false; });
+        f.elegidoAcumulado = true;
+      } else {
+        filas.forEach((o) => { if (clave(o) === clave(f)) o.elegido = false; });
+        f.elegido = true;
+      }
+      render();
+    } else if (acc === 'ver') {
+      const lineas = f.muestra.cabeza.replace(/\r\n?/g, '\n').split('\n').slice(0, 40).join('\n');
+      modal('Vista previa: ' + f.nombre, `<div class="ci-modal-pre">${esc(lineas)}</div><div class="ci-sub" style="margin-top:6px">Primeras 40 líneas</div>`,
+        '<button class="ci-btn" data-dismiss="modal">Cerrar</button>');
+    }
+  });
+
+  $('#ciHuerfanos').on('change', 'select', function () {
+    const h = hashes.find((x) => x.id == $(this).closest('.item').data('hash'));
+    const f = filas.find((x) => x.id == $(this).val());
+    if (!h || !f) return;
+    if (f.md5Recibido) hashes.forEach((o) => { if (o.asignadoA === f.id) o.asignadoA = null; });
+    f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre; h.asignadoA = f.id;
+    render();
+  });
+  $('#ciHuerfanos').on('click', '[data-acc="ignorar-hash"]', function () {
+    const h = hashes.find((x) => x.id == $(this).closest('.item').data('hash'));
+    if (h) h.ignorado = true;
+    render();
+  });
+
+  $('#ciLimpiar').on('click', function () {
+    for (let i = filas.length - 1; i >= 0; i--) {
+      const e = filas[i]._estado.e;
+      if (['importado', 'noimporta', 'duplicado', 'descartado'].includes(e)) filas.splice(i, 1);
+    }
+    for (let i = hashes.length - 1; i >= 0; i--) {
+      if (hashes[i].ignorado || (hashes[i].asignadoA && !filas.some((f) => f.id === hashes[i].asignadoA))) hashes.splice(i, 1);
+    }
+    render();
+  });
+
+  /* ===================== modal genérico ===================== */
+  function modal(titulo, cuerpo, pie) {
+    $('#ciModalTitulo').text(titulo);
+    $('#ciModalCuerpo').html(cuerpo);
+    $('#ciModalPie').html(pie);
+    $('#ciModal').modal('show');
+  }
+  CI.modal = modal;
+
+  // Pide el motivo de reimportación de Bingo (mismo flujo que #modalImportacionCargada)
+  function pedirMotivo(f) {
+    return new Promise((resolve) => {
+      let respondido = false;
+      modal('Bingo: la importación ya existe',
+        `<p>Ya hay una importación de bingo de <b>${esc(casinoNombre(f.id_casino))}</b> para la fecha del archivo <b>${esc(f.nombre)}</b>.</p>
+         <p>Para reemplazarla, indicá el motivo (queda registrado en bingo_obs_importacion):</p>
+         <textarea id="ciMotivo" class="form-control" rows="3"></textarea>`,
+        '<button class="ci-btn" data-dismiss="modal">No reimportar</button> <button class="ci-btn prim" id="ciMotivoOk">Reimportar igual</button>');
+      $('#ciMotivoOk').one('click', () => {
+        const m = $('#ciMotivo').val().trim();
+        if (!m) { $('#ciMotivo').css('border-color', '#ef4444'); return; }
+        respondido = true; $('#ciModal').modal('hide'); resolve(m);
+      });
+      $('#ciModal').one('hidden.bs.modal', () => { if (!respondido) resolve(null); });
+    });
+  }
+
+  /* ===================== importación ===================== */
+  async function enviarFila(f) {
+    f.fase = 'importando';
+    f.resultado = null;
+    render();
+    let res = await CI.enviar(f);
+    if (res.requiereMotivo) {
+      const motivo = await pedirMotivo(f);
+      if (motivo) res = await CI.enviar(f, { motivo });
+      else res = { ok: false, http: res.http, mensaje: 'No se reimportó: ya existía la importación de bingo', detalle: [] };
+    }
+    f.fase = res.ok ? 'importado' : 'error';
+    f.resultado = res;
+    CI.registrarBitacora(f, res);
+    if (CI.seguimiento) CI.seguimiento.invalidar(); // que el Seguimiento recargue al entrar
+    render();
+    return res;
+  }
+
+  function importarUna(f) {
+    if (cola) return;
+    f.fase = 'encola';
+    enCadena++;
+    render();
+    cadena = cadena.then(() => enviarFila(f)).catch(() => {}).then(() => { enCadena--; render(); });
+  }
+
+  // Resumen previo y cola serial en orden fijo: maestro -> contadores -> producidos -> beneficios -> mesas -> bingo -> AE -> DNI
+  $('#ciImportarTodos').on('click', function () {
+    if (cola || enCadena > 0) return;
+    calcularEstados();
+    const lista = filas.filter((f) => f._estado.e === 'listo')
+      .sort((a, b) => TIPOS[a.tipo].orden - TIPOS[b.tipo].orden || (a.fecha || '').localeCompare(b.fecha || '') || a.nombre.localeCompare(b.nombre));
+    if (!lista.length) return;
+    const porTipo = {};
+    lista.forEach((f) => {
+      const t = (porTipo[f.tipo] = porTipo[f.tipo] || { n: 0, min: null, max: null });
+      t.n++;
+      if (f.fecha) { t.min = !t.min || f.fecha < t.min ? f.fecha : t.min; t.max = !t.max || f.fecha > t.max ? f.fecha : t.max; }
+    });
+    const filasRes = Object.keys(porTipo).sort((a, b) => TIPOS[a].orden - TIPOS[b].orden).map((k) => {
+      const t = porTipo[k];
+      const rango = t.min ? (t.min === t.max ? t.min : t.min + ' a ' + t.max) : '—';
+      return `<tr><td>${esc(TIPOS[k].etiqueta)}</td><td style="text-align:center">${t.n}</td><td>${esc(rango)}</td></tr>`;
+    }).join('');
+    const avisoBen = porTipo.mtm_beneficio ? '<li>Los <b>beneficios</b> reemplazan todos los días de cada mes presente en el archivo.</li>' : '';
+    modal('Importar ' + lista.length + ' archivo(s)',
+      `<table class="ci-tabla"><thead><tr><th>Tipo</th><th>Archivos</th><th>Fechas</th></tr></thead><tbody>${filasRes}</tbody></table>
+       <ul style="margin-top:12px;font-size:12px;color:#92400e">
+         <li>Se envían de a uno, en este orden, a los mismos importadores de cada pestaña.</li>
+         <li>Igual que en las pestañas originales, <b>reimportar reemplaza</b> lo que ya esté cargado para esa fecha/casino/moneda.</li>${avisoBen}
+       </ul>`,
+      '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarTodos">Importar</button>');
+    $('#ciConfirmarTodos').one('click', () => { $('#ciModal').modal('hide'); correrCola(lista); });
+  });
+
+  async function correrCola(lista) {
+    cola = { pendientes: lista.slice(), total: lista.length, hechas: 0, cancelada: false };
+    lista.forEach((f) => { f.fase = 'encola'; });
+    $('#ciProgreso').css('display', 'flex');
+    actualizarProgreso();
+    render();
+    while (cola.pendientes.length && !cola.cancelada) {
+      const f = cola.pendientes.shift();
+      await enviarFila(f);
+      cola.hechas++;
+      actualizarProgreso();
+    }
+    cola.pendientes.forEach((f) => { f.fase = 'lista'; });
+    const resumen = { ok: lista.filter((f) => f.fase === 'importado').length, err: lista.filter((f) => f.fase === 'error').length };
+    cola = null;
+    $('#ciProgreso').hide();
+    render();
+    if (CI.seguimiento) CI.seguimiento.invalidar();
+    modal('Importación terminada', `<p><b>${resumen.ok}</b> importados · <b>${resumen.err}</b> con error.</p>` +
+      (resumen.err ? '<p>Los que dieron error quedan en la bandeja con el mensaje del módulo y se pueden reintentar.</p>' : ''),
+      '<button class="ci-btn prim" data-dismiss="modal">Aceptar</button>');
+  }
+  function actualizarProgreso() {
+    if (!cola) return;
+    $('#ciProgresoTxt').text(`Importando ${Math.min(cola.hechas + 1, cola.total)} de ${cola.total}…`);
+    $('#ciProgreso .barra div').css('width', (100 * cola.hechas / cola.total) + '%');
+  }
+  $('#ciCancelar').on('click', () => { if (cola) cola.cancelada = true; });
+
+  /* ===================== generador de beneficio mensual CME/CSF ===================== */
+  // Porta public/generar_beneficio_sfemel.html: la última línea (fila CTR) de cada producido diario.
+  $('#ciGenerarBeneficio').on('click', async function () {
+    const prods = filas.filter((f) => f.tipo === 'mtm_producido' && (f.id_casino == 1 || f.id_casino == 2) && !f.no && f.fase !== 'descartado' && f._estado.e !== 'duplicado');
+    const grupos = {}, problemas = [];
+    for (const f of prods) {
+      const texto = await CI.leerTextoCompleto(f.blob.slice(Math.max(0, f.blob.size - 8192)));
+      const ls = texto.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.length > 0);
+      const ult = ls[ls.length - 1] || '';
+      const info = (ult.split(';')[1] || '').split('_');
+      if (info.length < 2 || !/^\d{8}/.test(info[1])) { problemas.push(f.nombre + ': sin fila CTR'); continue; }
+      const id_casino = parseInt(info[0], 10), aniomes = info[1].substr(0, 6), dia = parseInt(info[1].substr(6, 2), 10);
+      if (!f.id_moneda) { problemas.push(f.nombre + ': falta la moneda'); continue; }
+      const k = id_casino + '|' + aniomes + '|' + f.id_moneda;
+      (grupos[k] = grupos[k] || { id_casino, aniomes, id_moneda: f.id_moneda, dias: {} }).dias[dia] = ult;
+    }
+    const ahora = new Date().toISOString().substr(0, 19).replace(/[-:T]/g, '');
+    const generados = [];
+    Object.values(grupos).forEach((g) => {
+      const dias = Object.keys(g.dias).map(Number).sort((a, b) => a - b);
+      const csv = dias.map((d) => g.dias[d]).join('\r\n');
+      const nombre = `BeneficioGenerado-${g.id_casino}-${g.aniomes}-${monedaTxt(g.id_moneda)}-${ahora}.csv`;
+      nuevaFila(nombre, new Blob([csv], { type: 'text/csv' }), 'generado en la central', null, {
+        generado: true, tipo: 'mtm_beneficio', id_casino: g.id_casino, id_moneda: g.id_moneda,
+        fecha: g.aniomes.substr(0, 4) + '-' + g.aniomes.substr(4, 2) + '-' + String(dias[dias.length - 1]).padStart(2, '0'), // fecha de corte
+        avisos: [`Generado con ${dias.length} día(s): ${dias.join(', ')}`],
+        muestra: { cabeza: csv, cola: csv },
+      });
+      generados.push(`${casinoNombre(g.id_casino)} ${g.aniomes.substr(4, 2)}/${g.aniomes.substr(0, 4)} ${monedaTxt(g.id_moneda)}: ${dias.length} día(s)`);
+    });
+    render();
+    modal('Beneficio mensual generado',
+      (generados.length ? '<p>Se agregaron a la bandeja:</p><ul>' + generados.map((g) => `<li>${esc(g)}</li>`).join('') + '</ul>' : '<p>No se pudo generar ningún beneficio.</p>') +
+      (problemas.length ? '<p style="color:#b45309">Omitidos:</p><ul>' + problemas.map((p) => `<li>${esc(p)}</li>`).join('') + '</ul>' : '') +
+      '<p class="ci-sub">Ojo: el producido CME/CSF ya carga el beneficio de su día. Importar el mensual reemplaza todos los días de ese mes.</p>',
+      '<button class="ci-btn prim" data-dismiss="modal">Aceptar</button>');
+  });
+
+  /* ===================== pestañas ===================== */
+  $('[data-ci-tab]').on('click', function () {
+    const t = $(this).data('ci-tab');
+    $('[data-ci-tab]').removeClass('active'); $(this).addClass('active');
+    $('[data-ci-panel]').hide(); $(`[data-ci-panel="${t}"]`).show();
+    if (t === 'seguimiento' && CI.seguimiento) CI.seguimiento.mostrar();
+  });
+
+  // Aviso al salir con importaciones en curso
+  window.addEventListener('beforeunload', (e) => {
+    if (cola || enCadena > 0 || filas.some((f) => f.fase === 'importando')) { e.preventDefault(); e.returnValue = ''; }
+  });
+
+  // Exponer para depurar/probar
+  CI.bandeja = { filas, hashes, render, agregar };
+  render();
+});
