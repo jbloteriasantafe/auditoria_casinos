@@ -38,14 +38,59 @@ $(function () {
     agregar(Array.from(this.files).map((f) => ({ file: f, ruta: (f.webkitRelativePath || '').split('/').slice(0, -1).join('/') })));
     this.value = '';
   });
-  $drop.on('dragover dragenter', (e) => { e.preventDefault(); $drop.addClass('over'); });
-  $drop.on('dragleave dragend drop', (e) => { e.preventDefault(); $drop.removeClass('over'); });
-  $drop.on('drop', async (e) => {
-    const dt = e.originalEvent.dataTransfer;
-    const entradas = Array.from(dt.items || []).map((it) => (it.webkitGetAsEntry ? it.webkitGetAsEntry() : null));
-    if (entradas.some((en) => en && en.isDirectory)) agregar(await leerEntradas(entradas.filter(Boolean)));
-    else agregar(Array.from(dt.files || []));
+  // Se puede soltar en CUALQUIER parte de la pantalla de la bandeja (no solo en el recuadro):
+  // si no, al errarle por poco el navegador abre el archivo o no hace nada.
+  const enBandeja = () => $('[data-ci-panel="bandeja"]').is(':visible');
+  $(document).on('dragover dragenter', (e) => { if (!enBandeja()) return; e.preventDefault(); $drop.addClass('over'); });
+  $(document).on('dragleave dragend', (e) => { if (!e.originalEvent.relatedTarget) $drop.removeClass('over'); });
+  $(document).on('drop', (e) => {
+    if (!enBandeja()) return;
+    e.preventDefault();
+    $drop.removeClass('over');
+    recibirSoltado(e.originalEvent.dataTransfer);
   });
+
+  // Todo lo que hay en dataTransfer se lee SINCRÓNICAMENTE (después de un await el navegador lo vacía):
+  // carpetas -> se recorren; archivos -> getAsFile(); enlaces (adjuntos arrastrados desde un webmail) -> se intentan bajar.
+  async function recibirSoltado(dt) {
+    const carpetas = [], archivos = [], enlaces = [];
+    const tipos = Array.from(dt.types || []);
+    Array.from(dt.items || []).forEach((it) => {
+      const en = it.webkitGetAsEntry ? it.webkitGetAsEntry() : null;
+      if (en && en.isDirectory) carpetas.push(en);
+      else if (it.kind === 'file') { const f = it.getAsFile(); if (f) archivos.push(f); }
+    });
+    if (!archivos.length && !carpetas.length) archivos.push(...Array.from(dt.files || []));
+    if (!archivos.length && !carpetas.length) {
+      // Chrome: "DownloadURL" = "mime:nombre:url"; resto: text/uri-list
+      const dl = dt.getData('DownloadURL');
+      if (dl) { const m = dl.match(/^[^:]*:([^:]*):(.+)$/); if (m) enlaces.push({ nombre: m[1], url: m[2] }); }
+      (dt.getData('text/uri-list') || '').split(/\r?\n/).filter((u) => u && !u.startsWith('#')).forEach((u) => {
+        if (!enlaces.some((x) => x.url === u)) enlaces.push({ nombre: decodeURIComponent(u.split('?')[0].split('/').pop() || 'adjunto'), url: u });
+      });
+    }
+    const lista = archivos.map((f) => ({ file: f, ruta: '' }));
+    if (carpetas.length) lista.push(...await leerEntradas(carpetas));
+    if (enlaces.length) {
+      const fallidos = [];
+      for (const l of enlaces) {
+        try {
+          const r = await fetch(l.url, { credentials: 'include' });
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          lista.push({ file: new File([await r.blob()], l.nombre), ruta: '' });
+        } catch (err) { fallidos.push(l.nombre); }
+      }
+      if (fallidos.length) avisoSoltado('Desde el mail llegó un enlace al adjunto y no el archivo, y el navegador no deja bajarlo desde acá (' + fallidos.join(', ') + ').');
+    }
+    if (lista.length) agregar(lista);
+    else if (!enlaces.length) avisoSoltado('No llegó ningún archivo (se recibió: ' + (tipos.join(', ') || 'nada') + ').');
+  }
+
+  function avisoSoltado(motivo) {
+    modal('No se pudieron agregar los archivos',
+      `<p>${esc(motivo)}</p><p>Guardá los adjuntos en una carpeta (o usá "descargar todos" del mail, que baja un ZIP) y arrastrá esos archivos, la carpeta o el ZIP. También podés usar los botones para elegirlos.</p>`,
+      '<button class="ci-btn prim" data-dismiss="modal">Aceptar</button>');
+  }
 
   // Recorre carpetas soltadas (FileSystemEntry) de forma recursiva -> [{file, ruta}]
   async function leerEntradas(entradas, ruta) {
