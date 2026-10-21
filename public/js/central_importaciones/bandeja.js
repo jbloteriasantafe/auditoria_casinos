@@ -65,12 +65,20 @@ $(function () {
       // Chrome: "DownloadURL" = "mime:nombre:url"; resto: text/uri-list
       const dl = dt.getData('DownloadURL');
       if (dl) { const m = dl.match(/^[^:]*:([^:]*):(.+)$/); if (m) enlaces.push({ nombre: m[1], url: m[2] }); }
-      (dt.getData('text/uri-list') || '').split(/\r?\n/).filter((u) => u && !u.startsWith('#')).forEach((u) => {
+      (dt.getData('text/uri-list') || '').split(/\r?\n/).map((u) => u.trim()).filter((u) => u && !u.startsWith('#')).forEach((u) => {
         if (!enlaces.some((x) => x.url === u)) enlaces.push({ nombre: decodeURIComponent(u.split('?')[0].split('/').pop() || 'adjunto'), url: u });
       });
     }
     const lista = archivos.map((f) => ({ file: f, ruta: '' }));
     if (carpetas.length) lista.push(...await leerEntradas(carpetas));
+    // Thunderbird (Linux) solo arma el archivo cuando se arrastra UN adjunto; con varios llegan referencias
+    // (file://, imap://, mailbox://) que la página no puede leer. Se avisa que vayan de a uno.
+    if (enlaces.length && enlaces.every((l) => /^(file|imap|mailbox|news|snews):/i.test(l.url))) {
+      avisoSoltado(`Llegaron ${enlaces.length} adjuntos juntos y el mail no entrega los archivos cuando se arrastran varios a la vez.`,
+        'Arrastralos <b>de a uno</b>: cada uno se suma a la bandeja y los .md5 se emparejan solos con su archivo.');
+      if (lista.length) agregar(lista);
+      return;
+    }
     if (enlaces.length) {
       const fallidos = [];
       for (const l of enlaces) {
@@ -78,17 +86,20 @@ $(function () {
           const r = await fetch(l.url, { credentials: 'include' });
           if (!r.ok) throw new Error('HTTP ' + r.status);
           lista.push({ file: new File([await r.blob()], l.nombre), ruta: '' });
-        } catch (err) { fallidos.push(l.nombre); }
+        } catch (err) { fallidos.push(l.nombre + ' (enlace ' + l.url.split(':')[0] + ')'); }
       }
-      if (fallidos.length) avisoSoltado('Desde el mail llegó un enlace al adjunto y no el archivo, y el navegador no deja bajarlo desde acá (' + fallidos.join(', ') + ').');
+      if (fallidos.length) avisoSoltado('Llegó un enlace y no el archivo, y no se pudo bajar (' + fallidos.join(', ') + ').');
     }
     if (lista.length) agregar(lista);
-    else if (!enlaces.length) avisoSoltado('No llegó ningún archivo (se recibió: ' + (tipos.join(', ') || 'nada') + ').');
+    else if (!enlaces.length && tipos.some((t) => /x-moz/i.test(t))) {
+      avisoSoltado('El mail no entregó los archivos (pasa cuando se arrastran varios adjuntos a la vez).',
+        'Arrastralos <b>de a uno</b>: cada uno se suma a la bandeja y los .md5 se emparejan solos con su archivo.');
+    } else if (!enlaces.length) avisoSoltado('No llegó ningún archivo (se recibió: ' + (tipos.join(', ') || 'nada') + ').');
   }
 
-  function avisoSoltado(motivo) {
+  function avisoSoltado(motivo, comoSeguirHtml) {
     modal('No se pudieron agregar los archivos',
-      `<p>${esc(motivo)}</p><p>Guardá los adjuntos en una carpeta (o usá "descargar todos" del mail, que baja un ZIP) y arrastrá esos archivos, la carpeta o el ZIP. También podés usar los botones para elegirlos.</p>`,
+      `<p>${esc(motivo)}</p><p>${comoSeguirHtml || 'Guardá los adjuntos en una carpeta (o usá "descargar todos" del mail, que baja un ZIP) y arrastrá esos archivos, la carpeta o el ZIP. También podés usar los botones para elegirlos.'}</p>`,
       '<button class="ci-btn prim" data-dismiss="modal">Aceptar</button>');
   }
 
@@ -194,11 +205,55 @@ $(function () {
         ['tipo', 'id_casino', 'id_plataforma', 'id_moneda', 'fecha'].forEach((k) => { if (fila[k] == null) fila[k] = d[k]; });
         fila.fase = 'lista';
         render();
+        analizarCobertura(fila);
       }).catch((e) => { fila.fase = 'lista'; fila.avisos.push('Error al detectar: ' + e.message); render(); });
     } else {
       fila.fase = 'lista';
+      if (fila.generado) analizarCobertura(fila);
     }
     return fila;
+  }
+
+  /* ===================== beneficios: ¿el archivo cubre el mes completo? ===================== */
+  // importarBeneficio BORRA todos los beneficios del mes (casino+moneda), incluidos validados, ajustes y el
+  // beneficio mensual, y reinserta solo lo que trae el archivo: si al archivo le faltan días, esos días se pierden.
+  async function analizarCobertura(f) {
+    f.cobertura = null;
+    if (f.tipo !== 'mtm_beneficio' || f.no || f.blob.size > 5 * 1024 * 1024) return render();
+    const texto = await CI.leerTextoCompleto(f.blob);
+    const fechas = new Set();
+    texto.replace(/\r\n?/g, '\n').split('\n').forEach((l) => {
+      const c = l.split(';');
+      let m;
+      if (/^CTR/.test(l) && (m = (c[1] || '').match(/^\d+_(\d{4})(\d{2})(\d{2})/))) fechas.add(`${m[1]}-${m[2]}-${m[3]}`);   // CME/CSF
+      else if (c.length === 8 && (m = c[0].trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/))) fechas.add(`${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`); // Rosario
+    });
+    const meses = {};
+    fechas.forEach((iso) => { (meses[iso.substr(0, 7)] = meses[iso.substr(0, 7)] || []).push(+iso.substr(8, 2)); });
+    f.cobertura = Object.keys(meses).sort().map((mes) => {
+      const total = new Date(+mes.substr(0, 4), +mes.substr(5, 2), 0).getDate();
+      const dias = meses[mes].sort((a, b) => a - b);
+      // Solo cuentan los días que YA pasaron: los posteriores (ej. un acumulado de Rosario al día de ayer) todavía no existen
+      const faltan = [];
+      for (let d = 1; d <= total; d++) {
+        if (!dias.includes(d) && `${mes}-${String(d).padStart(2, '0')}` < D.hoy) faltan.push(d);
+      }
+      return { mes, dias, faltan, total };
+    });
+    render();
+  }
+  const rangos = (ns) => {
+    const out = [];
+    ns.forEach((n) => { const u = out[out.length - 1]; if (u && n === u[1] + 1) u[1] = n; else out.push([n, n]); });
+    return out.map(([a, b]) => (a === b ? '' + a : a + ' al ' + b)).join(', ');
+  };
+  // Textos de peligro: un mes incompleto por línea
+  function avisosCobertura(f) {
+    if (f.tipo !== 'mtm_beneficio' || !f.cobertura) return [];
+    const quien = [casinoNombre(f.id_casino), monedaTxt(f.id_moneda)].filter(Boolean).join(' ');
+    return f.cobertura.filter((c) => c.faltan.length).map((c) =>
+      `El archivo NO cubre ${c.mes.substr(5, 2)}/${c.mes.substr(0, 4)} completo: al importar se borran TODOS los beneficios de ese mes ` +
+      `(${quien}, incluidos validados y ajustes) y quedan solo los ${c.dias.length} días del archivo. Si estaban cargados, se pierden los días ${rangos(c.faltan)}.`);
   }
 
   /* ===================== emparejado de hashes ===================== */
@@ -353,7 +408,10 @@ $(function () {
       tamTxt(f.blob.size), f.generado ? 'generado en la central' : '']
       .filter(Boolean).join(' · ');
     const avisos = (f.avisos || []).concat(def && def.aviso ? [def.aviso] : []);
-    const avisosHtml = avisos.length ? '<ul class="ci-avisos">' + avisos.map((a) => `<li>${esc(a)}</li>`).join('') + '</ul>' : '';
+    const peligros = avisosCobertura(f);
+    const avisosHtml = (avisos.length || peligros.length) ? '<ul class="ci-avisos">' +
+      peligros.map((a) => `<li class="peligro"><i class="fa fa-exclamation-triangle"></i> ${esc(a)}</li>`).join('') +
+      avisos.map((a) => `<li>${esc(a)}</li>`).join('') + '</ul>' : '';
 
     const tipoSel = f.no ? `<span class="ci-sub">—</span>` :
       `<select data-campo="tipo" class="${cls('tipo')}" ${dis}><option value="">— elegir —</option>` +
@@ -448,7 +506,6 @@ $(function () {
     const atencion = n('incompleto') + n('bloqueado') + n('conflicto');
     $('#ciResumen').html(filas.length ? `<b>${filas.length}</b> archivos · <b>${listos}</b> listos · <b>${n('importado')}</b> importados · <b>${atencion}</b> requieren atención · <b>${n('error')}</b> con error` : '');
     $('#ciImportarTodos').prop('disabled', !listos || !!cola || enCadena > 0);
-    $('#ciGenerarBeneficio').toggle(filas.some((f) => f.tipo === 'mtm_producido' && (f.id_casino == 1 || f.id_casino == 2) && !f.no && f.fase !== 'descartado'));
   }
 
   function renderHuerfanos() {
@@ -474,6 +531,7 @@ $(function () {
     } else if (campo === 'tipo') {
       f.tipo = v || null;
       if (f.tipo !== 'ae_masiva') f.id_plataforma = null;
+      analizarCobertura(f);
     } else if (campo === 'md5Recibido') {
       const t = (v || '').trim();
       const h = interpretarHash(t) || (t.match(/[0-9a-fA-F]{32}/) ? { hash: t.match(/[0-9a-fA-F]{32}/)[0].toLowerCase() } : null);
@@ -585,6 +643,15 @@ $(function () {
 
   function importarUna(f) {
     if (cola) return;
+    const peligros = avisosCobertura(f);
+    if (peligros.length && !f.confirmadoCobertura) {
+      modal('Este beneficio borra días que no trae',
+        `<p><b>${esc(f.nombre)}</b></p><ul style="color:#b91c1c">${peligros.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`,
+        '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarCobertura" style="background:#b91c1c;border-color:#b91c1c">Importar igual</button>');
+      $('#ciConfirmarCobertura').one('click', () => { $('#ciModal').modal('hide'); f.confirmadoCobertura = true; importarUna(f); });
+      return;
+    }
+    f.confirmadoCobertura = false;
     f.fase = 'encola';
     enCadena++;
     render();
@@ -609,7 +676,9 @@ $(function () {
       const rango = t.min ? (t.min === t.max ? t.min : t.min + ' a ' + t.max) : '—';
       return `<tr><td>${esc(TIPOS[k].etiqueta)}</td><td style="text-align:center">${t.n}</td><td>${esc(rango)}</td></tr>`;
     }).join('');
-    const avisoBen = porTipo.mtm_beneficio ? '<li>Los <b>beneficios</b> reemplazan todos los días de cada mes presente en el archivo.</li>' : '';
+    const peligrosBen = [].concat(...lista.map((f) => avisosCobertura(f).map((p) => f.nombre + ': ' + p)));
+    const avisoBen = (porTipo.mtm_beneficio ? '<li>Los <b>beneficios</b> reemplazan todos los días de cada mes presente en el archivo.</li>' : '') +
+      peligrosBen.map((p) => `<li style="color:#b91c1c;font-weight:600"><i class="fa fa-exclamation-triangle"></i> ${esc(p)}</li>`).join('');
     modal('Importar ' + lista.length + ' archivo(s)',
       `<table class="ci-tabla"><thead><tr><th>Tipo</th><th>Archivos</th><th>Fechas</th></tr></thead><tbody>${filasRes}</tbody></table>
        <ul style="margin-top:12px;font-size:12px;color:#92400e">
@@ -648,44 +717,6 @@ $(function () {
     $('#ciProgreso .barra div').css('width', (100 * cola.hechas / cola.total) + '%');
   }
   $('#ciCancelar').on('click', () => { if (cola) cola.cancelada = true; });
-
-  /* ===================== generador de beneficio mensual CME/CSF ===================== */
-  // Porta public/generar_beneficio_sfemel.html: la última línea (fila CTR) de cada producido diario.
-  $('#ciGenerarBeneficio').on('click', async function () {
-    const prods = filas.filter((f) => f.tipo === 'mtm_producido' && (f.id_casino == 1 || f.id_casino == 2) && !f.no && f.fase !== 'descartado' && f._estado.e !== 'duplicado');
-    const grupos = {}, problemas = [];
-    for (const f of prods) {
-      const texto = await CI.leerTextoCompleto(f.blob.slice(Math.max(0, f.blob.size - 8192)));
-      const ls = texto.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.length > 0);
-      const ult = ls[ls.length - 1] || '';
-      const info = (ult.split(';')[1] || '').split('_');
-      if (info.length < 2 || !/^\d{8}/.test(info[1])) { problemas.push(f.nombre + ': sin fila CTR'); continue; }
-      const id_casino = parseInt(info[0], 10), aniomes = info[1].substr(0, 6), dia = parseInt(info[1].substr(6, 2), 10);
-      if (!f.id_moneda) { problemas.push(f.nombre + ': falta la moneda'); continue; }
-      const k = id_casino + '|' + aniomes + '|' + f.id_moneda;
-      (grupos[k] = grupos[k] || { id_casino, aniomes, id_moneda: f.id_moneda, dias: {} }).dias[dia] = ult;
-    }
-    const ahora = new Date().toISOString().substr(0, 19).replace(/[-:T]/g, '');
-    const generados = [];
-    Object.values(grupos).forEach((g) => {
-      const dias = Object.keys(g.dias).map(Number).sort((a, b) => a - b);
-      const csv = dias.map((d) => g.dias[d]).join('\r\n');
-      const nombre = `BeneficioGenerado-${g.id_casino}-${g.aniomes}-${monedaTxt(g.id_moneda)}-${ahora}.csv`;
-      nuevaFila(nombre, new Blob([csv], { type: 'text/csv' }), 'generado en la central', null, {
-        generado: true, tipo: 'mtm_beneficio', id_casino: g.id_casino, id_moneda: g.id_moneda,
-        fecha: g.aniomes.substr(0, 4) + '-' + g.aniomes.substr(4, 2) + '-' + String(dias[dias.length - 1]).padStart(2, '0'), // fecha de corte
-        avisos: [`Generado con ${dias.length} día(s): ${dias.join(', ')}`],
-        muestra: { cabeza: csv, cola: csv },
-      });
-      generados.push(`${casinoNombre(g.id_casino)} ${g.aniomes.substr(4, 2)}/${g.aniomes.substr(0, 4)} ${monedaTxt(g.id_moneda)}: ${dias.length} día(s)`);
-    });
-    render();
-    modal('Beneficio mensual generado',
-      (generados.length ? '<p>Se agregaron a la bandeja:</p><ul>' + generados.map((g) => `<li>${esc(g)}</li>`).join('') + '</ul>' : '<p>No se pudo generar ningún beneficio.</p>') +
-      (problemas.length ? '<p style="color:#b45309">Omitidos:</p><ul>' + problemas.map((p) => `<li>${esc(p)}</li>`).join('') + '</ul>' : '') +
-      '<p class="ci-sub">Ojo: el producido CME/CSF ya carga el beneficio de su día. Importar el mensual reemplaza todos los días de ese mes.</p>',
-      '<button class="ci-btn prim" data-dismiss="modal">Aceptar</button>');
-  });
 
   /* ===================== pestañas ===================== */
   $('[data-ci-tab]').on('click', function () {

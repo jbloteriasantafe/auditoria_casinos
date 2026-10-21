@@ -56,6 +56,7 @@
         .ci-avisos { margin:3px 0 0; padding:0; list-style:none; }
         .ci-avisos li { font-size:11px; color:#b45309; }
         .ci-avisos li.info { color:#64748b; }
+        .ci-avisos li.peligro { color:#b91c1c; font-weight:600; }
         .ci-hash { font-family:monospace; font-size:11px; color:#475569; }
         .ci-hash.ok { color:#15803d; } .ci-hash.mal { color:#b91c1c; }
         .ci-chip { display:inline-block; border-radius:10px; padding:2px 9px; font-size:11px; font-weight:600; white-space:nowrap; }
@@ -147,7 +148,6 @@
                     </select>
                     <span class="ci-resumen" id="ciResumen"></span>
                     <span class="sep"></span>
-                    <button type="button" class="ci-btn" id="ciGenerarBeneficio" style="display:none" title="Arma el beneficio mensual CME/CSF con la fila CTR de cada producido de la bandeja (como generar_beneficio_sfemel.html)"><i class="fa fa-magic"></i> Generar beneficio mensual</button>
                     <button type="button" class="ci-btn" id="ciLimpiar" title="Quita de la bandeja los importados, descartados y los que no se importan"><i class="fa fa-eraser"></i> Limpiar</button>
                     <button type="button" class="ci-btn prim" id="ciImportarTodos" disabled><i class="fa fa-play"></i> Importar todos los listos</button>
                 </div>
