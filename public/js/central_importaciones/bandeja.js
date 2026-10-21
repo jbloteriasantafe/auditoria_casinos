@@ -127,7 +127,19 @@ $(function () {
   async function agregar(archivos) {
     for (const a of archivos) {
       const f = a.file || a;
-      await agregarUno(f.name, f, null, a.ruta || '');
+      // Copia en memoria: Firefox guarda solo una REFERENCIA al archivo en disco y lo lee recién al enviarlo.
+      // Si para entonces el archivo ya no está (temporal de Thunderbird) o cambió, el envío falla como
+      // "error de red" sin llegar al servidor. Con la copia, el envío no depende más del disco.
+      let copia;
+      try {
+        copia = new File([await f.arrayBuffer()], f.name, { type: f.type || '' });
+      } catch (e) {
+        console.warn('[Central] no se pudo leer', f.name, e);
+        nuevaFila(f.name, new Blob([]), null, { no: 'no_reconocido',
+          avisos: ['No se pudo leer el archivo (¿se movió, se borró o era un temporal del mail?). Volvé a agregarlo.'] }, { ruta: a.ruta || '' });
+        continue;
+      }
+      await agregarUno(f.name, copia, null, a.ruta || '');
     }
     emparejar();
     render();

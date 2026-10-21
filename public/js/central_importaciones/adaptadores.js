@@ -104,7 +104,10 @@ window.CI = window.CI || {};
     const json = xhr.responseJSON || (() => { try { return JSON.parse(xhr.responseText); } catch (e) { return null; } })();
     const r = { ok: false, http: xhr.status, detalle: [], requiereMotivo: false };
 
-    if (xhr.status === 0) { r.mensaje = 'Sin respuesta del servidor (red/timeout). Verificar en Seguimiento antes de reintentar.'; return r; }
+    if (xhr.status === 0) {
+      r.mensaje = 'No se pudo enviar: falló la conexión o el navegador no pudo leer el archivo. Si se repite, quitá el archivo, volvé a agregarlo y revisá el Seguimiento antes de reintentar.';
+      return r;
+    }
     if (xhr.status === 351) { r.mensaje = (json && json.mensaje) || 'No tiene los permisos necesarios.'; return r; }
     if (fila.tipo === 'bingo' && json && json.importacion_cargada != null) {
       r.requiereMotivo = true;
@@ -173,7 +176,8 @@ window.CI = window.CI || {};
         return resolve({ ok: false, http: null, mensaje: e.message, detalle: [] });
       }
       const desde = Date.now();
-      console.info('[Central] enviando', fila.nombre, '→', def.endpoint, (fila.blob.size / 1048576).toFixed(1) + ' MB');
+      const tam = fila.blob.size < 1048576 ? (fila.blob.size / 1024).toFixed(1) + ' KB' : (fila.blob.size / 1048576).toFixed(1) + ' MB';
+      console.info('[Central] enviando', fila.nombre, '→', def.endpoint, tam);
       const xhr = $.ajax({
         type: 'POST',
         url: def.endpoint,
