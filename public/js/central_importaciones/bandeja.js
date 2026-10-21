@@ -296,7 +296,8 @@ $(function () {
     if (!f.md5) return { e: 'detectando', txt: 'Calculando hash…' };
     const falta = faltantes(f);
     if (hashCoincide(f) === false) return { e: 'bloqueado', txt: 'Bloqueado: el hash no coincide' };
-    if (f.tipo && TIPOS[f.tipo].hashRecibido && !f.generado && !f.md5Recibido) return { e: 'bloqueado', txt: 'Bloqueado: falta hash recibido (.md5)' };
+    const hashOpcional = f.tipo && (TIPOS[f.tipo].hashOpcionalEn || []).includes(+f.id_casino);
+    if (f.tipo && TIPOS[f.tipo].hashRecibido && !hashOpcional && !f.generado && !f.md5Recibido) return { e: 'bloqueado', txt: 'Bloqueado: falta hash recibido (.md5)' };
     if (falta.length) return { e: 'incompleto', txt: 'Falta: ' + falta.join(', ') };
     return { e: 'listo', txt: 'Listo' };
   }
@@ -435,7 +436,8 @@ $(function () {
         `calc: ${f.md5 ? esc(f.md5.substr(0, 12)) + '…' : '…'}${coincide === true ? ' ✓' : coincide === false ? ' ✗' : ''}</div>`;
       if (f.generado) hashHtml += '<div class="ci-sub">generado: no requiere .md5</div>';
       else hashHtml += `<input class="hash" data-campo="md5Recibido" placeholder="MD5 recibido" value="${esc(f.md5Recibido || '')}" ${dis}>` +
-        (f.md5RecibidoDe ? `<div class="ci-sub">de ${esc(f.md5RecibidoDe)}</div>` : '');
+        (f.md5RecibidoDe ? `<div class="ci-sub">de ${esc(f.md5RecibidoDe)}</div>` : '') +
+        (!f.md5Recibido && def && (def.hashOpcionalEn || []).includes(+f.id_casino) ? '<div class="ci-sub">.md5 opcional para este casino</div>' : '');
     }
 
     const res = f.resultado;

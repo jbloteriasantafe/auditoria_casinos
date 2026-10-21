@@ -16,6 +16,7 @@ window.CI = window.CI || {};
   //  campos: qué pide la fila (casino | destino(casino o plataforma) | moneda | fecha)
   //  requeridos: sin esto no queda "Listo"
   //  hashRecibido: si el circuito trae .md5 y sin él la fila queda bloqueada
+  //  hashOpcionalEn: casinos donde ese tipo puede venir SIN .md5 (si viene, se valida igual)
   const TIPOS = {
     maquinas_masiva: {
       etiqueta: 'Máquinas: carga masiva (maestro)', corto: 'Maestro MTM', orden: 1,
@@ -37,6 +38,7 @@ window.CI = window.CI || {};
       etiqueta: 'MTM: Beneficios', corto: 'Beneficios', orden: 4,
       endpoint: '/importaciones/importarBeneficio', pestania: '/importaciones',
       campos: ['casino', 'moneda', 'fecha'], requeridos: ['casino', 'moneda'], hashRecibido: true,
+      hashOpcionalEn: [1, 2], // Melincué y Santa Fe: el beneficio puede llegar sin .md5
       aviso: 'Reemplaza TODOS los beneficios de cada mes presente en el archivo.',
     },
     mesas_producido: {
