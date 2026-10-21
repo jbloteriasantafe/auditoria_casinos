@@ -95,7 +95,8 @@ window.CI = window.CI || {};
       else if (typeof v === 'string') out.push(v);
     });
     if (!out.length && json.message) out.push(json.message);
-    return out;
+    // Siempre texto: un objeto en la respuesta no puede romper la pantalla
+    return out.map((m) => (typeof m === 'string' ? m : JSON.stringify(m)));
   }
 
   // Traducciones de los códigos propios de cada módulo
@@ -129,8 +130,8 @@ window.CI = window.CI || {};
         const n = data && data.cantidad_registros != null ? data.cantidad_registros : '?';
         r.mensaje = `${n} registro(s) importados`;
         if (data && data.cant_mtm_forzadas) r.mensaje += ` · ${data.cant_mtm_forzadas} máquinas no reportaron`;
-        if (fila.tipo === 'mtm_contador' && data && data.no_encontro && data.no_encontro.length) {
-          r.detalle.push('Máquinas no encontradas en el maestro: ' + data.no_encontro.join(', '));
+        if (fila.tipo === 'mtm_contador' && data && data.no_encontro && Object.keys(data.no_encontro).length) {
+          r.detalle.push('Máquinas no encontradas en el maestro: ' + Object.values(data.no_encontro).join(', '));
         }
         break;
       }
@@ -143,7 +144,7 @@ window.CI = window.CI || {};
         const len = (a) => (a ? a.length : 0);
         r.mensaje = `Nuevas ${s.nuevas || 0} · previas ${s.previas || 0} · vigentes ${s.vigentes || 0} · cubiertas ${len(s.detalles_cubiertas)} · repetidas ${len(s.detalles_repetidas)} · errores ${data.errores || 0}`;
         // El detalle se muestra en pantalla (puede tener DNIs) pero NO va a la bitácora
-        r.detalle = (data.detalle_errores || []).slice(0, 200);
+        r.detalle = Object.values(data.detalle_errores || {}).slice(0, 200).map(String);
         break;
       }
       case 'bingo':
@@ -159,6 +160,11 @@ window.CI = window.CI || {};
     return r;
   }
 
+  // Tope de espera de un envío: los contadores grandes (LOAD DATA + recálculo de relevamientos) pueden tardar
+  // varios minutos, pero un pedido nunca puede quedar colgado para siempre.
+  const TIMEOUT_ENVIO_MS = 15 * 60 * 1000;
+  CI.envioActual = null; // {xhr, fila, desde} del pedido en curso (para mostrar el tiempo y poder cortarlo)
+
   CI.enviar = function (fila, extra) {
     const def = C.TIPOS[fila.tipo];
     return new Promise((resolve) => {
@@ -166,23 +172,61 @@ window.CI = window.CI || {};
       try { fd = construirFormData(fila, extra); } catch (e) {
         return resolve({ ok: false, http: null, mensaje: e.message, detalle: [] });
       }
-      $.ajax({
+      const desde = Date.now();
+      console.info('[Central] enviando', fila.nombre, '→', def.endpoint, (fila.blob.size / 1048576).toFixed(1) + ' MB');
+      const xhr = $.ajax({
         type: 'POST',
         url: def.endpoint,
         data: fd,
         processData: false,
         contentType: false,
         cache: false,
+        timeout: TIMEOUT_ENVIO_MS,
         global: false, // que el 351 no dispare la redirección de ajaxError.js: lo mostramos en la fila
         headers: { 'X-CSRF-TOKEN': $('meta[name="_token"]').attr('content') },
-        success: (data) => resolve(interpretarExito(fila, data)),
-        error: (xhr) => {
-          const r = interpretarError(fila, xhr);
-          r.mensajeBitacora = r.mensaje;
+        success: (data) => {
+          let r;
+          try {
+            r = interpretarExito(fila, data);
+          } catch (e) {
+            // El servidor respondió OK pero la respuesta vino con un formato inesperado: se informa, no se cuelga
+            console.error('[Central] respuesta OK con formato inesperado', fila.nombre, data, e);
+            r = { ok: true, http: 200, detalle: [], requiereMotivo: false, mensaje: 'Importado (el servidor respondió OK; no se pudo leer el detalle)' };
+            r.mensajeBitacora = r.mensaje;
+          }
+          console.info('[Central] respuesta', fila.nombre, r.ok ? 'OK' : 'ERROR', ((Date.now() - desde) / 1000).toFixed(1) + ' s', r.mensaje);
           resolve(r);
         },
+        error: (x, estado) => {
+          let r;
+          try {
+          if (estado === 'abort') {
+            r = { ok: false, http: null, detalle: [], requiereMotivo: false,
+              mensaje: 'Cancelado. El servidor puede haberlo terminado igual: revisá el Seguimiento antes de reintentar.' };
+          } else if (estado === 'timeout') {
+            r = { ok: false, http: null, detalle: [], requiereMotivo: false,
+              mensaje: `El servidor no respondió en ${TIMEOUT_ENVIO_MS / 60000} minutos. Revisá el Seguimiento antes de reintentar.` };
+          } else {
+            r = interpretarError(fila, x);
+          }
+          } catch (e) {
+            console.error('[Central] error con formato inesperado', fila.nombre, x && x.responseText, e);
+            r = { ok: false, http: x ? x.status : null, detalle: [], requiereMotivo: false, mensaje: 'Error del servidor (HTTP ' + (x ? x.status : '?') + ')' };
+          }
+          r.mensaje = String(r.mensaje == null ? '' : r.mensaje);
+          r.mensajeBitacora = r.mensaje;
+          console.warn('[Central] error', fila.nombre, estado, x.status, ((Date.now() - desde) / 1000).toFixed(1) + ' s', r.mensaje);
+          resolve(r);
+        },
+        complete: () => { if (CI.envioActual && CI.envioActual.xhr === xhr) CI.envioActual = null; },
       });
+      CI.envioActual = { xhr, fila, desde };
     });
+  };
+
+  // Corta el pedido en curso (el navegador deja de esperarlo; el servidor puede terminarlo igual)
+  CI.cancelarEnvio = function () {
+    if (CI.envioActual) CI.envioActual.xhr.abort();
   };
 
   // Registro en la bitácora de la central (no bloquea: si falla, solo se avisa en consola)
@@ -202,7 +246,7 @@ window.CI = window.CI || {};
       estado: res.ok ? 'ok' : 'error',
       http_status: res.http == null ? '' : res.http,
       // Sin datos personales: se enmascara cualquier número con forma de DNI
-      mensaje: (res.mensajeBitacora || res.mensaje || '').replace(/\b\d{7,9}\b/g, '[dni]').substring(0, 4000),
+      mensaje: String(res.mensajeBitacora || res.mensaje || '').replace(/\b\d{7,9}\b/g, '[dni]').substring(0, 4000),
     };
     Object.keys(datos).forEach((k) => { if (datos[k] === '') delete datos[k]; });
     return $.ajax({

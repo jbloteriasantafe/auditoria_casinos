@@ -61,7 +61,7 @@ window.CI = window.CI || {};
   function getJSON(url) {
     if (!cacheAjax[url]) {
       cacheAjax[url] = new Promise((res) => {
-        $.ajax({ url, global: false, dataType: 'json', success: (d) => res(d), error: () => res(null) });
+        $.ajax({ url, global: false, dataType: 'json', timeout: 30000, success: (d) => res(d), error: () => res(null) }); // nunca deja la fila en "Detectando…"
       });
     }
     return cacheAjax[url];

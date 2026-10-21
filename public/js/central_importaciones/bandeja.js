@@ -259,22 +259,60 @@ $(function () {
   /* ===================== emparejado de hashes ===================== */
   function emparejar() {
     const libres = () => filas.filter((f) => !f.md5Recibido && !f.no && !f.generado);
-    const asignar = (h, f) => { f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre + (h.aviso ? ' (' + h.aviso + ')' : ''); h.asignadoA = f.id; };
-    // Preferir la pareja de la misma carpeta y el mismo ZIP (evita cruces entre cro/ars y cro/usd)
-    const preferirContenedor = (h, cands) =>
-      cands.find((f) => f.ruta === h.ruta && f.contenedor === h.contenedor) || cands.find((f) => f.ruta === h.ruta) ||
-      cands.find((f) => f.contenedor === h.contenedor) || cands[0];
+    const asignar = (h, f) => {
+      f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre + (h.aviso ? ' (' + h.aviso + ')' : ''); f.hashId = h.id; h.asignadoA = f.id;
+    };
+    const liberar = (f) => {
+      const h = hashes.find((x) => x.id === f.hashId);
+      if (h) h.asignadoA = null;
+      f.md5Recibido = null; f.md5RecibidoDe = null; f.hashId = null;
+    };
+    // Rosario MTM: "hash-CRO_ARS_Beneficio_....md5" / "hash_CRO_USD_....md5"
+    const baseDe = (h) => sinExt(h.nombre).replace(/^hash[-_]/i, '');
+    const mismoNombre = (h, f) => {
+      const base = baseDe(h);
+      return (h.nombreReferido && f.nombre === h.nombreReferido) || f.nombre === base ||          // "hash  nombre" / X.csv.md5
+        sinExt(f.nombre).toLowerCase() === base.toLowerCase();                                     // X.md5 <-> X.csv
+    };
+    const coincide = (h, f) => !!f.md5 && (f.md5 === h.hash || f.sha256 === h.hash);
+    const mismaUbicacion = (h, f) => f.ruta === h.ruta && f.contenedor === h.contenedor;
+    const hashLibres = () => hashes.filter((h) => !h.asignadoA && !h.ignorado && h.hash);
 
-    for (const h of hashes) {
-      if (h.asignadoA || h.ignorado || !h.hash) continue;
-      // Rosario MTM: "hash-CRO_ARS_Beneficio_....md5" / "hash_CRO_USD_....md5"
-      const base = sinExt(h.nombre).replace(/^hash[-_]/i, '');
-      let cands = [];
-      if (h.nombreReferido) cands = libres().filter((f) => f.nombre === h.nombreReferido);               // "hash  nombre"
-      if (!cands.length) cands = libres().filter((f) => f.nombre === base);                               // X.csv.md5
-      if (!cands.length) cands = libres().filter((f) => sinExt(f.nombre).toLowerCase() === base.toLowerCase()); // X.md5 ↔ X.csv
-      if (!cands.length) cands = libres().filter((f) => f.md5 && (f.md5 === h.hash || f.sha256 === h.hash)); // mismo contenido
-      if (cands.length) asignar(h, preferirContenedor(h, cands));
+    // 1) Corrección: si un .md5 quedó asignado a un archivo con el que NO coincide y hay otro .md5 libre
+    //    del mismo nombre que SÍ coincide (ARS/USD de Melincué se llaman igual), se intercambian.
+    filas.forEach((f) => {
+      if (!f.hashId || f.hashManual || !f.md5) return;
+      const actual = hashes.find((x) => x.id === f.hashId);
+      if (!actual || coincide(actual, f)) return;
+      const mejor = hashLibres().find((h) => mismoNombre(h, f) && coincide(h, f));
+      if (mejor) { liberar(f); asignar(mejor, f); }
+    });
+
+    // 2) Asignación. Entre varios archivos con el mismo nombre se desempata por CONTENIDO (el hash calculado);
+    //    si todavía se están calculando, se espera; si ninguno coincide, por carpeta/ZIP; si sigue ambiguo,
+    //    queda para asociar a mano (nunca se adivina).
+    for (const h of hashLibres()) {
+      const cands = libres().filter((f) => mismoNombre(h, f));
+      if (cands.length) {
+        const porContenido = cands.filter((f) => coincide(h, f));
+        let elegido = null;
+        if (porContenido.length) {
+          elegido = porContenido.find((f) => mismaUbicacion(h, f)) || porContenido[0];
+        } else if (cands.length === 1) {
+          // Un solo candidato: si ya tiene su hash y hay OTRO .md5 libre del mismo nombre que le coincide, ese es el suyo
+          const f = cands[0];
+          const otro = f.md5 && hashLibres().some((h2) => h2 !== h && mismoNombre(h2, f) && coincide(h2, f));
+          elegido = otro ? null : f;
+        } else if (cands.every((f) => f.md5)) {
+          const ubic = cands.filter((f) => mismaUbicacion(h, f));
+          elegido = ubic.length === 1 ? ubic[0] : null;
+        } // else: hay hashes calculándose -> se vuelve a intentar cuando terminen
+        if (elegido) asignar(h, elegido);
+        continue;
+      }
+      // Sin coincidencia de nombre: por contenido idéntico
+      const porContenido = libres().filter((f) => coincide(h, f));
+      if (porContenido.length) asignar(h, porContenido.find((f) => mismaUbicacion(h, f)) || porContenido[0]);
     }
   }
 
@@ -445,12 +483,14 @@ $(function () {
     if (est.e !== 'listo' && est.e !== 'importado' && est.e !== 'noimporta' && est.e !== 'detectando') msg += `<div class="ci-msg">${esc(est.txt)}</div>`;
     if (res) {
       msg += `<div class="ci-msg ${res.ok ? '' : 'err'}">${esc(res.mensaje || '')}</div>`;
-      if (res.detalle && res.detalle.length) msg += '<ul class="ci-detalle">' + res.detalle.map((d) => `<li>${esc(d)}</li>`).join('') + '</ul>';
+      const det = Array.isArray(res.detalle) ? res.detalle : [];
+      if (det.length) msg += '<ul class="ci-detalle">' + det.map((d) => `<li>${esc(d)}</li>`).join('') + '</ul>';
     }
     const chipTxt = { listo: 'Listo', incompleto: 'Incompleto', bloqueado: 'Bloqueado', conflicto: 'Conflicto', duplicado: 'Duplicado',
       descartado: 'Descartado', detectando: 'Detectando…', encola: 'En cola', importando: 'Importando…', importado: 'Importado ✓',
       error: 'Error', noimporta: 'No se importa' }[est.e];
-    const chip = `<span class="ci-chip ${est.e}">${chipTxt}</span>` + (est.conError ? ' <span class="ci-chip error">error previo</span>' : '') +
+    const chip = `<span class="ci-chip ${est.e}">${chipTxt}</span>` +
+      (f.fase === 'importando' && f.desdeEnvio ? ` <span class="ci-sub" data-desde="${f.desdeEnvio}"></span>` : '') + (est.conError ? ' <span class="ci-chip error">error previo</span>' : '') +
       (est.e === 'noimporta' ? `<div class="ci-msg">${esc(est.txt)}</div>` : '');
 
     const acciones = [];
@@ -458,6 +498,7 @@ $(function () {
     if (est.e === 'conflicto') acciones.push('<button class="ci-btn xs" data-acc="elegir">Usar este</button>');
     if (est.e === 'descartado' && f.fase !== 'descartado') acciones.push('<button class="ci-btn xs" data-acc="elegir">Usar este</button>');
     if (f.muestra && f.muestra.cabeza) acciones.push('<button class="ci-btn xs" data-acc="ver" title="Ver primeras líneas"><i class="fa fa-eye"></i></button>');
+    if (f.fase === 'importando') acciones.push('<button class="ci-btn xs" data-acc="cancelar" title="Dejar de esperar este envío">Cancelar</button>');
     if (!['importando', 'encola'].includes(f.fase)) acciones.push('<button class="ci-btn xs" data-acc="quitar" title="Quitar de la bandeja"><i class="fa fa-times"></i></button>');
 
     return `<tr data-id="${f.id}">
@@ -539,6 +580,9 @@ $(function () {
       const h = interpretarHash(t) || (t.match(/[0-9a-fA-F]{32}/) ? { hash: t.match(/[0-9a-fA-F]{32}/)[0].toLowerCase() } : null);
       f.md5Recibido = h ? h.hash : (t ? t : null);
       f.md5RecibidoDe = h ? 'cargado a mano' + (h.aviso ? ' (' + h.aviso + ')' : '') : null;
+      const previo = hashes.find((x) => x.id === f.hashId);
+      if (previo) previo.asignadoA = null;
+      f.hashId = null; f.hashManual = true;
     } else if (campo === 'id_moneda') {
       f.id_moneda = v ? +v : null;
     } else {
@@ -552,6 +596,7 @@ $(function () {
     const f = filaDe(this), acc = $(this).data('acc');
     if (!f) return;
     if (acc === 'importar') importarUna(f);
+    else if (acc === 'cancelar') { if (CI.envioActual && CI.envioActual.fila === f) CI.cancelarEnvio(); }
     else if (acc === 'quitar') {
       filas.splice(filas.indexOf(f), 1);
       hashes.forEach((h) => { if (h.asignadoA === f.id) h.asignadoA = null; });
@@ -577,7 +622,7 @@ $(function () {
     const f = filas.find((x) => x.id == $(this).val());
     if (!h || !f) return;
     if (f.md5Recibido) hashes.forEach((o) => { if (o.asignadoA === f.id) o.asignadoA = null; });
-    f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre; h.asignadoA = f.id;
+    f.md5Recibido = h.hash; f.md5RecibidoDe = h.nombre; f.hashId = h.id; f.hashManual = true; h.asignadoA = f.id;
     render();
   });
   $('#ciHuerfanos').on('click', '[data-acc="ignorar-hash"]', function () {
@@ -628,16 +673,29 @@ $(function () {
   async function enviarFila(f) {
     f.fase = 'importando';
     f.resultado = null;
+    f.desdeEnvio = Date.now();
     render();
-    let res = await CI.enviar(f);
-    if (res.requiereMotivo) {
-      const motivo = await pedirMotivo(f);
-      if (motivo) res = await CI.enviar(f, { motivo });
-      else res = { ok: false, http: res.http, mensaje: 'No se reimportó: ya existía la importación de bingo', detalle: [] };
+    let res;
+    // Red de seguridad: si el envío no se resolviera nunca (no debería), la fila se libera igual
+    const conTope = (p) => Promise.race([p, new Promise((ok) => setTimeout(() => ok({ ok: false, http: null, detalle: [],
+      mensaje: 'Sin resultado después de 16 minutos. Revisá el Seguimiento antes de reintentar.' }), 16 * 60 * 1000))]);
+    try {
+      res = await conTope(CI.enviar(f));
+      if (res.requiereMotivo) {
+        const motivo = await pedirMotivo(f);
+        if (motivo) res = await conTope(CI.enviar(f, { motivo }));
+        else res = { ok: false, http: res.http, mensaje: 'No se reimportó: ya existía la importación de bingo', detalle: [] };
+      }
+    } catch (e) {
+      console.error('[Central] error inesperado', f.nombre, e);
+      res = { ok: false, http: null, mensaje: 'Error inesperado en la página: ' + (e && e.message ? e.message : e), detalle: [] };
+    } finally {
+      // Pase lo que pase, la fila sale de "Importando…"
+      f.fase = res && res.ok ? 'importado' : 'error';
+      f.resultado = res || { ok: false, mensaje: 'Sin resultado', detalle: [] };
+      f.desdeEnvio = null;
     }
-    f.fase = res.ok ? 'importado' : 'error';
-    f.resultado = res;
-    CI.registrarBitacora(f, res);
+    try { CI.registrarBitacora(f, res); } catch (e) { console.warn('[Central] no se pudo registrar en la bitácora', e); }
     if (CI.seguimiento) CI.seguimiento.invalidar(); // que el Seguimiento recargue al entrar
     render();
     return res;
@@ -697,16 +755,20 @@ $(function () {
     $('#ciProgreso').css('display', 'flex');
     actualizarProgreso();
     render();
-    while (cola.pendientes.length && !cola.cancelada) {
-      const f = cola.pendientes.shift();
-      await enviarFila(f);
-      cola.hechas++;
-      actualizarProgreso();
+    try {
+      while (cola.pendientes.length && !cola.cancelada) {
+        const f = cola.pendientes.shift();
+        await enviarFila(f);
+        cola.hechas++;
+        actualizarProgreso();
+      }
+    } finally {
+      // Aunque algo falle, la cola se libera y los botones vuelven a andar
+      cola.pendientes.forEach((f) => { f.fase = 'lista'; });
+      cola = null;
+      $('#ciProgreso').hide();
     }
-    cola.pendientes.forEach((f) => { f.fase = 'lista'; });
     const resumen = { ok: lista.filter((f) => f.fase === 'importado').length, err: lista.filter((f) => f.fase === 'error').length };
-    cola = null;
-    $('#ciProgreso').hide();
     render();
     if (CI.seguimiento) CI.seguimiento.invalidar();
     modal('Importación terminada', `<p><b>${resumen.ok}</b> importados · <b>${resumen.err}</b> con error.</p>` +
@@ -718,7 +780,10 @@ $(function () {
     $('#ciProgresoTxt').text(`Importando ${Math.min(cola.hechas + 1, cola.total)} de ${cola.total}…`);
     $('#ciProgreso .barra div').css('width', (100 * cola.hechas / cola.total) + '%');
   }
-  $('#ciCancelar').on('click', () => { if (cola) cola.cancelada = true; });
+  $('#ciCancelar').on('click', () => {
+    if (cola) cola.cancelada = true;
+    CI.cancelarEnvio();
+  });
 
   /* ===================== pestañas ===================== */
   $('[data-ci-tab]').on('click', function () {
@@ -732,6 +797,14 @@ $(function () {
   window.addEventListener('beforeunload', (e) => {
     if (cola || enCadena > 0 || filas.some((f) => f.fase === 'importando')) { e.preventDefault(); e.returnValue = ''; }
   });
+
+  // Reloj de las filas "Importando…": muestra cuánto lleva esperando
+  setInterval(() => {
+    $('[data-desde]').each((i, el) => {
+      const s = Math.round((Date.now() - +el.getAttribute('data-desde')) / 1000);
+      el.textContent = s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
+    });
+  }, 1000);
 
   // Exponer para depurar/probar
   CI.bandeja = { filas, hashes, render, agregar };

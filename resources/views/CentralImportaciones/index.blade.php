@@ -154,7 +154,7 @@
                 <div class="ci-progreso" id="ciProgreso">
                     <span id="ciProgresoTxt"></span>
                     <div class="barra"><div></div></div>
-                    <button type="button" class="ci-btn xs" id="ciCancelar">Cancelar lo pendiente</button>
+                    <button type="button" class="ci-btn xs" id="ciCancelar" title="Corta el envío en curso y no manda los que faltan">Cancelar</button>
                 </div>
                 <div class="ci-tabla-wrap">
                     <table class="ci-tabla ancha">
