@@ -1255,6 +1255,9 @@ $("#btn-guardar").click(function (e) {
     else if(op.is('[data-tipo="plataforma_aadd"]')){
       ae_estado.id_plataforma = -op.val();
     }
+    else if(op.is('[data-tipo="dgcyb"]')){
+      ae_estado.id_plataforma = -op.val();
+    }
     else{
       throw 'ERROR TIPO DE OPCION SIN MANEJAR';
     }

@@ -15,6 +15,8 @@ $puede_subir_archivos = $puede_agregar;
 //Las plataformas de apuestas deportivas no cuelgan de ningún casino, así que no se pueden filtrar
 //por plataforma_tiene_casino como las online: se muestran todas o ninguna según el permiso.
 $plats_deportivas_alta = $usuario->tienePermiso('aym_ae_plataformas')? $plataformas_deportivas : [];
+//DGCyB (id_plataforma fijo) lo puede cargar cualquiera que cargue AEs, no exige aym_ae_plataformas
+$puede_alta_dgcyb = $usuario->es_superusuario || $usuario->tienePermiso('agregar_ae') || $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
 $NOMBRE_NUEVA_RESOLUCION = env('NOMBRE_NUEVA_RESOLUCION','494');
 $FECHA_FIN_R983 = env('FECHA_FIN_R983','2026-09-09')
 ?>
@@ -256,6 +258,7 @@ input[required], select[required]{
         @foreach ($plataformas_deportivas as $p)
         <option value="" data-id_plataforma="{{$p->id_plataforma}}">{{$p->nombre}}</option>
         @endforeach
+        <option value="" data-id_plataforma="{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
       </select>
       <select name="plataforma" id="selectEscondidoPlataforma" class="form-control" style="display: none;">
         <option value=""></option>
@@ -265,6 +268,7 @@ input[required], select[required]{
         @foreach ($plataformas_deportivas as $p)
         <option value="{{$p->id_plataforma}}">{{$p->nombre}}</option>
         @endforeach
+        <option value="{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
       </select>
     </div>
   </div>
@@ -610,6 +614,9 @@ input[required], select[required]{
                           @foreach ($plats_deportivas_alta as $p)
                           <option data-tipo="plataforma_aadd"  id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                           @endforeach
+                          @if($puede_alta_dgcyb)
+                          <option data-tipo="dgcyb" id="-{{$dgcyb->id_plataforma}}" value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+                          @endif
                         </select>
                       </div>
                       <div class="col-lg-6">
@@ -1005,6 +1012,7 @@ input[required], select[required]{
                     @foreach ($plataformas_deportivas as $p)
                     <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                     @endforeach
+                    <option id="-{{$dgcyb->id_plataforma}}" value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
                   </select>
                 </div>
                 <div class="col-lg-6">
@@ -1332,6 +1340,9 @@ input[required], select[required]{
                           @foreach ($plats_deportivas_alta as $p)
                           <option value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                           @endforeach
+                          @if($puede_alta_dgcyb)
+                          <option value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+                          @endif
                     </select>
                 </div>
             </div>
@@ -1462,7 +1473,7 @@ const NOMBRE_NUEVA_RESOLUCION = "{!! env('NOMBRE_NUEVA_RESOLUCION','494') !!}";
 </script>
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 
-<script src="/js/Autoexclusion/index.js?13" type="module"  charset="utf-8"></script>
+<script src="/js/Autoexclusion/index.js?14" type="module"  charset="utf-8"></script>
 <!-- JS file -->
 <script src="/js/Autoexclusion/EasyAutocomplete/jquery.easy-autocomplete.min.js"></script>
 <!-- CSS file -->

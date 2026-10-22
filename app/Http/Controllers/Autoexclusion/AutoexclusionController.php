@@ -32,6 +32,11 @@ class AutoexclusionController extends Controller
 
     //Se incrementa cuando cambia lo que se guarda en ae_bd_cargas.data (igual que en las descargas).
     const VERSION_LOG_CARGA = 1;
+    //DGCyB (Dirección General de Casinos y Bingos) como origen del AE. No es casino ni plataforma real:
+    //usa la columna id_plataforma con un id fijo fuera de los rangos de `plataforma` (1..) y de las
+    //deportivas (1001..). No tiene tabla; el nombre se resuelve en el COALESCE de buscarAutoexcluidos().
+    const ID_PLATAFORMA_DGCYB = 2001;
+    const NOMBRE_DGCYB = 'DGCyB';
 
     private static $atributos = [];
 
@@ -77,6 +82,7 @@ class AutoexclusionController extends Controller
                                           //Sólo se usan para la carga masiva y para poder buscar/mostrar lo importado.
                                           'plataformas_deportivas' => NotasUnificadasController::obtenerPlataformasDeportivas(),
                                           'plataformas_usuario' => $plataformas_usuario,
+                                          'dgcyb' => (object)['id_plataforma' => self::ID_PLATAFORMA_DGCYB, 'nombre' => self::NOMBRE_DGCYB],
                                           'usuario' => $usuario,
                                           'frecuencias' => AE\FrecuenciaAsistenciaAE::all(),
                                           'estados_autoexclusion' => $estados_autoexclusion,
@@ -104,7 +110,16 @@ class AutoexclusionController extends Controller
   //viven en su propia tabla con ids >= 1001 (rangos disjuntos). La lista blanca se valida acá.
   private function existePlataforma($id_plataforma){
     return !is_null(Plataforma::find($id_plataforma))
-        || NotasUnificadasController::esPlataformaDeportiva($id_plataforma);
+        || NotasUnificadasController::esPlataformaDeportiva($id_plataforma)
+        || $id_plataforma == self::ID_PLATAFORMA_DGCYB;
+  }
+
+  //DGCyB lo maneja cualquiera que cargue/modifique AEs; el resto de las plataformas exige aym_ae_plataformas
+  private function puedeAccederPlataforma($user,$id_plataforma){
+    if($id_plataforma == self::ID_PLATAFORMA_DGCYB){
+      return $user->tienePermiso('agregar_ae') || $user->tienePermiso('modificar_ae') || $user->tienePermiso('aym_ae_plataformas');
+    }
+    return $user->tienePermiso('aym_ae_plataformas');
   }
 
   //Función para buscar los autoexcluidos existentes en el sistema
@@ -185,7 +200,7 @@ class AutoexclusionController extends Controller
                    ae_estado.papel_destruido_datetime,
                    ae_estado.resolucion,
                    ae_nombre_estado.descripcion as desc_estado,
-                   COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,ae_estado.id_casino,ae_estado.id_plataforma) as casino_plataforma,
+                   COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,IF(ae_estado.id_plataforma = '.self::ID_PLATAFORMA_DGCYB.',"'.self::NOMBRE_DGCYB.'",NULL),ae_estado.id_casino,ae_estado.id_plataforma) as casino_plataforma,
                    ae_importacion.foto1,ae_importacion.foto2,ae_importacion.scandni,
                    ae_importacion.solicitud_ae,ae_importacion.solicitud_revocacion,ae_importacion.caratula')
       ->join('ae_estado'         , 'ae_datos.id_autoexcluido' , '=' , 'ae_estado.id_autoexcluido')
@@ -312,7 +327,7 @@ class AutoexclusionController extends Controller
         if(!is_null($id_casino) && !$user->usuarioTieneCasino($id_casino)){
           $validator->errors()->add('ae_estado.id_casino', 'No tiene acceso a ese casino');
         }
-        else if(!is_null($id_plataforma) && !$user->tienePermiso('aym_ae_plataformas')){
+        else if(!is_null($id_plataforma) && !$this->puedeAccederPlataforma($user,$id_plataforma)){
           $validator->errors()->add('ae_estado.id_casino', 'No tiene acceso a esa plataforma');
         }
         else if(is_null($id_casino) == is_null($id_plataforma)){
@@ -611,7 +626,7 @@ class AutoexclusionController extends Controller
             $validator->errors()->add('ae_estado.id_casino', 'No tiene acceso a ese casino');
             return;
           }
-          if(!is_null($id_plataforma) && !$user->tienePermiso('aym_ae_plataformas')){
+          if(!is_null($id_plataforma) && !$this->puedeAccederPlataforma($user,$id_plataforma)){
             $validator->errors()->add('ae_estado.id_plataforma', 'No tiene acceso a esa plataforma');
             return;
           }
@@ -871,7 +886,7 @@ class AutoexclusionController extends Controller
     $usuario_valido = $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
     if(!$usuario_valido
       || (!is_null($estado->id_casino) && !$usuario->usuarioTieneCasino($estado->id_casino))
-      || (!is_null($estado->id_plataforma) && !$usuario->tienePermiso('aym_ae_plataformas'))
+      || (!is_null($estado->id_plataforma) && !$this->puedeAccederPlataforma($usuario,$estado->id_plataforma))
     ){
       return $this->errorOut(['rol' => 'No puede realizar esa acción']);
     }
@@ -1161,7 +1176,7 @@ class AutoexclusionController extends Controller
             if(!is_null($id_casino) && !$user->usuarioTieneCasino($id_casino)){
                  return response()->json(['id_casino' => 'No tiene acceso a ese casino'], 422);
             }
-            if(!is_null($id_plataforma) && !$user->tienePermiso('aym_ae_plataformas')){
+            if(!is_null($id_plataforma) && !$this->puedeAccederPlataforma($user,$id_plataforma)){
                  return response()->json(['id_casino' => 'No tiene acceso a esa plataforma'], 422);
             }
         }
