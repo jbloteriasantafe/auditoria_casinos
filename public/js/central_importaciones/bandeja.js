@@ -9,6 +9,8 @@ $(function () {
   'use strict';
   const CI = window.CI, C = CI.catalogo, D = window.CI_DATOS;
   const TIPOS = C.TIPOS;
+  // Título del recuadro verde del encabezado (igual que el resto de las pantallas)
+  $('.tituloSeccionPantalla').text('Importador Central');
 
   const filas = [];   // archivos importables (o no) de la bandeja
   const hashes = [];  // archivos .md5 / .txt con un hash

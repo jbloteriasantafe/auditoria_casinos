@@ -228,6 +228,39 @@
     </div>
 @endsection
 
+@section('tituloDeAyuda')
+<h3 class="modal-title" style="color: #fff;">| CENTRAL DE IMPORTACIONES</h3>
+@endsection
+@section('contenidoAyuda')
+<div class="col-md-12">
+  <h5>Importador todo en uno</h5>
+  <p>
+    Desde esta pantalla se suben juntos todos los archivos del día, sin importar a qué módulo pertenecen:
+    contadores, producidos y beneficios de máquinas, producido y cierres de mesas de paño, bingo,
+    autoexclusión (casinos y plataformas), registros DNI y carga masiva de máquinas.
+    Cada archivo se envía al mismo importador que usa su pestaña original, así que el resultado es exactamente el mismo.
+  </p>
+  <h5>Bandeja</h5>
+  <p>
+    Se pueden arrastrar archivos, carpetas enteras o ZIP (se descomprimen solos), o elegirlos con los botones.
+    El sistema detecta el tipo, casino, moneda y fecha por el nombre, el contenido y la carpeta de origen, y empareja cada archivo con su .md5.
+    Lo que no pueda detectar se completa a mano en la fila. Un archivo queda <b>Listo</b> cuando tiene todos sus datos y el hash coincide;
+    si el hash no coincide o falta (cuando el circuito lo exige) queda <b>Bloqueado</b>.
+    Después se importa de a uno o con <b>Importar todos los listos</b>, que los envía en orden.
+  </p>
+  <p>
+    Desde Thunderbird conviene arrastrar los adjuntos <b>de a uno</b> (o guardarlos en una carpeta y arrastrar la carpeta).
+    Importar un beneficio reemplaza el mes completo: si el archivo no trae todos los días, se avisa en rojo antes de importar.
+  </p>
+  <h5>Seguimiento</h5>
+  <p>
+    Grilla por casino y día con lo que está importado en el sistema (incluye lo subido desde las pestañas originales).
+    El punto azul indica que se subió desde esta central y el rojo que hubo un error. Al hacer click en una celda se ve el detalle,
+    y abajo está la bitácora con quién subió cada archivo, cuándo y con qué hash.
+  </p>
+</div>
+@endsection
+
 @section('scripts')
     <script src="/js/lib/spark-md5.js"></script>
     <script src="/js/lib/xlsx.min.js"></script>
