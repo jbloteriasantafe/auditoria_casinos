@@ -962,6 +962,12 @@ class NotasUnificadasController extends Controller
                 }
             });
         }
+        if (!empty($request->fecha_creacion_desde)) {
+            $gruposQuery->whereDate('grupos_tramites.created_at', '>=', $request->fecha_creacion_desde);
+        }
+        if (!empty($request->fecha_creacion_hasta)) {
+            $gruposQuery->whereDate('grupos_tramites.created_at', '<=', $request->fecha_creacion_hasta);
+        }
 
         // Quick Filters
         if ($request->has('quick_filter')) {
@@ -1388,6 +1394,12 @@ class NotasUnificadasController extends Controller
                     $q->whereDate('fecha_fin_evento', '<=', $request->fecha_fin_hasta);
                 }
             });
+        }
+        if (!empty($request->fecha_creacion_desde)) {
+            $gruposQuery->whereDate('grupos_tramites.created_at', '>=', $request->fecha_creacion_desde);
+        }
+        if (!empty($request->fecha_creacion_hasta)) {
+            $gruposQuery->whereDate('grupos_tramites.created_at', '<=', $request->fecha_creacion_hasta);
         }
 
         // Quick filters

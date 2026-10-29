@@ -21,7 +21,7 @@ function colorEstado($estado) {
                 <th width="3%" class="text-center">
                     {{-- Expand/Collapse --}}
                 </th>
-                <th width="7%" class="sortable th-filterable" data-sort="fecha_evento" data-filter="fecha_evento">Inicio - Fin Evento <i class="fa fa-sort"></i> <i class="fa fa-filter th-filter-icon" style="font-size:9px; color:#cbd5e1; margin-left:2px;"></i></th>
+                <th width="7%" class="sortable th-filterable" data-sort="fecha_evento" data-filter="fecha_evento">Inicio - Fin Evento / Creación <i class="fa fa-sort"></i> <i class="fa fa-filter th-filter-icon" style="font-size:9px; color:#cbd5e1; margin-left:2px;"></i></th>
                 <th width="7%" class="sortable" data-sort="{{ $colFechaSort }}">{{ $colFechaLabel }} <i class="fa fa-sort"></i></th>
                 <th width="8%" class="sortable" data-sort="nro_nota">Nro Nota <i class="fa fa-sort"></i></th>
                 <th width="10%" class="th-filterable" data-filter="casino" style="cursor:pointer;">Casino/Plat. <i class="fa fa-filter th-filter-icon" style="font-size:9px; color:#cbd5e1; margin-left:2px;"></i></th>
@@ -58,6 +58,7 @@ function colorEstado($estado) {
                     <div style="font-size: 11px;">
                         <div><strong style="color: #64748b;">I:</strong> {{ $fIni }}</div>
                         <div><strong style="color: #64748b;">F:</strong> {{ $fFin }}</div>
+                        <div><strong style="color: #64748b;">C:</strong> {{ $grupo->created_at ? \Carbon\Carbon::parse($grupo->created_at)->format('d/m/y') : '-' }}</div>
                     </div>
                 </td>
                 <td>
@@ -198,6 +199,7 @@ function colorEstado($estado) {
                     <div style="font-size: 10px; color:#64748b;">
                         <div>I: {{ $fIniH }}</div>
                         <div>F: {{ $fFinH }}</div>
+                        <div>C: {{ $n->created_at ? \Carbon\Carbon::parse($n->created_at)->format('d/m/y') : '-' }}</div>
                     </div>
                 </td>
                 @php $fechaHija = $esAdm ? $n->fecha_propuesta_realizacion : $n->fecha_pretendida_aprobacion; @endphp

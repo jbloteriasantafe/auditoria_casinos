@@ -1419,7 +1419,7 @@ $(document).ready(function () {
             });
             html += '</div>';
         } else if (filterType === 'fecha_evento') {
-            html += '<i class="fa fa-calendar"></i> Fechas del Evento</div>';
+            html += '<i class="fa fa-calendar"></i> Fechas del Evento / Creación</div>';
             
             html += '<div style="margin-bottom:10px; padding-bottom:10px; border-bottom:1px solid #f1f5f9;">';
             html += '<label style="display:block; font-weight:600; font-size:11px; color:#475569; margin-bottom:8px;">Rango de Inicio del Evento:</label>';
@@ -1431,6 +1431,12 @@ $(document).ready(function () {
             html += '<label style="display:block; font-weight:600; font-size:11px; color:#475569; margin-bottom:8px;">Rango de Fin del Evento:</label>';
             html += '<div style="margin-bottom:6px;"><label style="font-weight:400; font-size:10.5px; color:#64748b; margin-bottom:2px; display:block;">Desde</label><input type="date" class="form-control input-sm fp-fin-desde" value="' + (gridState.fecha_fin_desde || '') + '"></div>';
             html += '<div><label style="font-weight:400; font-size:10.5px; color:#64748b; margin-bottom:2px; display:block;">Hasta</label><input type="date" class="form-control input-sm fp-fin-hasta" value="' + (gridState.fecha_fin_hasta || '') + '"></div>';
+            html += '</div>';
+
+            html += '<div style="margin-bottom:8px; padding-top:10px; border-top:1px solid #f1f5f9;">';
+            html += '<label style="display:block; font-weight:600; font-size:11px; color:#475569; margin-bottom:8px;">Rango de Fecha de Creación:</label>';
+            html += '<div style="margin-bottom:6px;"><label style="font-weight:400; font-size:10.5px; color:#64748b; margin-bottom:2px; display:block;">Desde</label><input type="date" class="form-control input-sm fp-cre-desde" value="' + (gridState.fecha_creacion_desde || '') + '"></div>';
+            html += '<div><label style="font-weight:400; font-size:10.5px; color:#64748b; margin-bottom:2px; display:block;">Hasta</label><input type="date" class="form-control input-sm fp-cre-hasta" value="' + (gridState.fecha_creacion_hasta || '') + '"></div>';
             html += '</div>';
         } else if (filterType === 'nro_aprob') {
             html += '<i class="fa fa-sort-numeric-desc"></i> Ordenar por Nro Aprobación</div>';
@@ -1549,6 +1555,8 @@ $(document).ready(function () {
             gridState.fecha_inicio_hasta = popup.find('.fp-ini-hasta').val() || '';
             gridState.fecha_fin_desde = popup.find('.fp-fin-desde').val() || '';
             gridState.fecha_fin_hasta = popup.find('.fp-fin-hasta').val() || '';
+            gridState.fecha_creacion_desde = popup.find('.fp-cre-desde').val() || '';
+            gridState.fecha_creacion_hasta = popup.find('.fp-cre-hasta').val() || '';
             
             // Si el user quiere, actualizamos los inputs invisibles viejos por retrocompatibilidad,
             // pero como no se usan, los dejamos.
@@ -1578,7 +1586,7 @@ $(document).ready(function () {
             popup.find('input[name="fp_evento_fisc"]').prop('checked', false); 
         }
         else if (type === 'estado') { popup.find('input[name="fp_estado"]').prop('checked', false); }
-        else if (type === 'fecha_evento') { popup.find('.fp-ini-desde, .fp-ini-hasta, .fp-fin-desde, .fp-fin-hasta').val(''); }
+        else if (type === 'fecha_evento') { popup.find('.fp-ini-desde, .fp-ini-hasta, .fp-fin-desde, .fp-fin-hasta, .fp-cre-desde, .fp-cre-hasta').val(''); }
         else if (type === 'nro_aprob') { gridState.sort_by = 'id'; gridState.order = 'desc'; popup.find('.fp-sort-rama').val('nro_aprob_mkt'); popup.find('.fp-sort-orden').val('desc'); }
     });
 
@@ -1636,6 +1644,10 @@ $(document).ready(function () {
             var labelFin = (gridState.fecha_fin_desde || '...') + ' → ' + (gridState.fecha_fin_hasta || '...');
             tags += '<span class="active-filter-tag" data-clear="fecha_fin" style="display:inline-block; background:#d1fae5; color:#065f46; padding:3px 10px; border-radius:12px; font-size:11px; margin-right:5px; cursor:pointer;">Fin Evt: ' + labelFin + ' <i class="fa fa-times" style="margin-left:4px;"></i></span>';
         }
+        if (gridState.fecha_creacion_desde || gridState.fecha_creacion_hasta) {
+            var labelCre = (gridState.fecha_creacion_desde || '...') + ' → ' + (gridState.fecha_creacion_hasta || '...');
+            tags += '<span class="active-filter-tag" data-clear="fecha_creacion" style="display:inline-block; background:#d1fae5; color:#065f46; padding:3px 10px; border-radius:12px; font-size:11px; margin-right:5px; cursor:pointer;">Creación: ' + labelCre + ' <i class="fa fa-times" style="margin-left:4px;"></i></span>';
+        }
         if (gridState.sort_by === 'nro_aprob_mkt' || gridState.sort_by === 'nro_aprob_fisc') {
             var sortRama = gridState.sort_by === 'nro_aprob_mkt' ? 'MKT' : 'FISC';
             var sortDir = gridState.order === 'desc' ? 'Mayor a menor' : 'Menor a mayor';
@@ -1654,7 +1666,7 @@ $(document).ready(function () {
         if ((gridState.casinoKeys || []).length) $('[data-filter="casino"] .th-filter-icon').css('color', '#764ba2');
         if ((gridState.rama || []).length || (gridState.categorias_mkt || []).length || (gridState.eventos_fisc || []).length) $('[data-filter="rama"] .th-filter-icon').css('color', '#764ba2');
         if ((gridState.estado || []).length) $('[data-filter="estado"] .th-filter-icon').css('color', '#764ba2');
-        if (gridState.fecha_inicio_desde || gridState.fecha_inicio_hasta || gridState.fecha_fin_desde || gridState.fecha_fin_hasta) $('[data-filter="fecha_evento"] .th-filter-icon').css('color', '#764ba2');
+        if (gridState.fecha_inicio_desde || gridState.fecha_inicio_hasta || gridState.fecha_fin_desde || gridState.fecha_fin_hasta || gridState.fecha_creacion_desde || gridState.fecha_creacion_hasta) $('[data-filter="fecha_evento"] .th-filter-icon').css('color', '#764ba2');
         if (gridState.sort_by === 'nro_aprob_mkt' || gridState.sort_by === 'nro_aprob_fisc') $('[data-filter="nro_aprob"] .th-filter-icon').css('color', '#764ba2');
     }
 
@@ -1676,6 +1688,8 @@ $(document).ready(function () {
             gridState.fecha_inicio_desde = ''; gridState.fecha_inicio_hasta = '';
         } else if (clear === 'fecha_fin') {
             gridState.fecha_fin_desde = ''; gridState.fecha_fin_hasta = '';
+        } else if (clear === 'fecha_creacion') {
+            gridState.fecha_creacion_desde = ''; gridState.fecha_creacion_hasta = '';
         } else if (clear === 'fecha_evento') {
             $('#inpFechaDesde').val(''); $('#inpFechaHasta').val('');
             gridState.fecha_desde = ''; gridState.fecha_hasta = '';
@@ -1718,6 +1732,7 @@ $(document).ready(function () {
         }
         if (s.q) return true;
         if (s.fecha_inicio_desde || s.fecha_inicio_hasta || s.fecha_fin_desde || s.fecha_fin_hasta) return true;
+        if (s.fecha_creacion_desde || s.fecha_creacion_hasta) return true;
         if (s.fecha_desde || s.fecha_hasta) return true;
         if (s.quick_filter) return true;
         if (s.ver_todo) return true;
@@ -2219,6 +2234,8 @@ $(document).ready(function () {
             gridState.fecha_inicio_hasta = '';
             gridState.fecha_fin_desde = '';
             gridState.fecha_fin_hasta = '';
+            gridState.fecha_creacion_desde = '';
+            gridState.fecha_creacion_hasta = '';
             gridState.quick_filter = '';
             gridState.ver_todo = '';
             gridState.sort_by = 'id';
