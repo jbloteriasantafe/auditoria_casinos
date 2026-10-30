@@ -284,6 +284,36 @@ class AutoexclusionController extends Controller
     ]);
   }
 
+  private static $CMS_errores = [
+    'validation.required' => 'El valor es requerido',
+    'validation.regex'    => 'Formato incorrecto',
+    'validation.date'     => 'Tiene que ser una fecha en formato YYYY-MM-DD',
+    'validation.min'      => 'Es inferior al limite',
+    'validation.max'      => 'Supera el limite',
+    'validation.integer'  => 'Tiene que ser un número entero',
+    'validation.exists'   => 'El valor es incorrecto',
+    'validation.string'   => 'El valor tiene que ser texto',
+    'validation.email'    => 'No es un correo',
+    'validation.before_or_equal' => 'Es una fecha futura',
+    'validation.digits_between'  => 'El número es muy grande',
+    'validation.imageBase64' => 'El formato esperado es JPEG, PNG, WebP o PDF'
+  ];
+
+  private function errores_API_a_front($err_json){
+    $new_err_json = [];
+    foreach($err_json as $k => $err_list){
+      if(!is_array($err_list)){
+        $new_err_json[$k] = $err_list;
+        continue;
+      }
+      $new_err_json[$k] = [];
+      foreach($err_list as $err){
+        $new_err_json[$k][] = self::$CMS_errores[$err] ?? $err;
+      }
+    }
+    return $new_err_json;
+  }
+
   public function guardar(Request $request){
      try {
         $catalog = $this->CMS->post('appCatalog');
@@ -328,7 +358,7 @@ class AutoexclusionController extends Controller
                     $body['estado_años_adicionales'] = $body['años_adicionales'];
                     unset($body['años_adicionales']);
                 }
-                return $body;
+                return $this->errores_API_a_front($body);
             });
         }
  

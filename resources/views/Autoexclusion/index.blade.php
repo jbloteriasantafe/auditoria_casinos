@@ -640,7 +640,7 @@ input[required], select[required]{
         <div class="col-md-4">
           <h5>Fecha Finalizado</h5>
           @component('Components/inputFecha',[
-            'attrs' => "name='estado_fecha_finalizacion'",
+            'attrs' => "name='estado_fecha_finalizacion' data-js-change-calcular-fechas='autoexclusion/calcularFechas'",
             'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"},{"modo": "ADJUNTAR"}]\' style="padding: 0 !important;margin: 0 !important;"'
           ])
           @endcomponent
@@ -710,7 +710,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Correo</h5>
-          <input class="form-control" name="email" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="correo" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
         </div>
       </div>
       <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;">

@@ -151,7 +151,17 @@ $(document).ready(function(){
             for(let idx=1;idx<name_arr.length;idx++){
               name+='['+name_arr[idx]+']';
             }
-            mostrarErrorValidacion(div.find(`[name="${name}"]`),Array.isArray(val)? val.join(', ') : val,true);
+
+            const named_obj = div.find(`[name="${name}"]`);
+            let err_obj = null;
+            if(named_obj.is('input[type="file"]')){
+              err_obj = div.find(`[name="${name}"],[data-file-internal-link="${name}"],[data-file-external-link="${name}"]`)
+              .filter(':visible');
+            }
+            else{
+              err_obj = named_obj;
+            }
+            mostrarErrorValidacion(err_obj,Array.isArray(val)? val.join(', ') : val,true);
           }
         }
       };
