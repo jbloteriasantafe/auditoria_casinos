@@ -125,22 +125,6 @@ input[required], select[required]{
     @endif
     @if($puede_descargar)
     <div class="col-xl-12 col-md-4">
-      <a href="" id="btn-descargar-ae" style="text-decoration: none;width: 100%;">
-        <div class="panel panel-default panelBotonNuevo">
-          <center>
-            <img class="imgNuevo" src="/img/logos/CSV_white.png">
-          </center>
-          <div class="backgroundNuevo"></div>
-          <div class="row">
-            <div class="col-xs-12">
-              <center>
-                <h5 class="txtLogo" style="font-size: 165px !important;">↓</h5>
-                <h4 class="txtNuevo"><br>DESCARGAR AEs</h4>
-              </center>
-            </div>
-          </div>
-        </div>
-      </a>
       @if($puede_ver_logs_descargas)
       <a href="/autoexclusion/logsDescarga" target="_blank"rel="noopener noreferrer" style="text-decoration: none;">
         <div class="panel panel-default" style="text-align: center;">
@@ -195,6 +179,13 @@ input[required], select[required]{
     <button data-js-click-nuevo-ae="" class="btn btn-primary" type="button" value="" title="NUEVO" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
       <i class="fa fa-fw fa-plus"></i>
       NUEVO
+    </button>
+    @endif
+    &nbsp;&nbsp;&nbsp;
+    @if($puede_agregar)
+    <button data-js-click-descargar="/autoexclusion/descargar" class="btn btn-secondary" type="button" value="" title="DESCARGAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <i class="fa fa-fw fa-arrow-down"></i>
+      DESCARGAR
     </button>
     @endif
   </div>
@@ -529,6 +520,9 @@ input[required], select[required]{
   .VerCargarAE select[readonly],
   .VerCargarAE input[type="file"][readonly] {
     pointer-events: none;
+  }
+  .VerCargarAE select {
+    text-align: center;
   }
 </style>
 @component('Components/modal',[

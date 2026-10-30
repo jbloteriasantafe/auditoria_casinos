@@ -38,6 +38,13 @@ $(document).ready(function(){
     });
   }).trigger('buscar');
 
+
+  $("[data-js-click-descargar]").click(function (e) {
+    e.preventDefault();
+    const tgt = $(e.currentTarget);
+    window.open(tgt.attr('data-js-click-descargar'), "_blank");
+  });
+
   $('[data-js-tabs]').each(function(_,tab_group_obj){
     const tab_group = $(tab_group_obj);
     tab_group.find('[data-js-tab]').each(function(__,tobj){
@@ -660,11 +667,6 @@ $("#btn-ver-formularios-ae").click(function (e) {
   e.preventDefault();
   //muestra modal
   $("#modalFormulariosAE").modal("show");
-});
-
-$("#btn-descargar-ae").click(function (e) {
-  e.preventDefault();
-  window.open("autoexclusion/BDCSV", "_blank");
 });
 
 //Botón importar masivo

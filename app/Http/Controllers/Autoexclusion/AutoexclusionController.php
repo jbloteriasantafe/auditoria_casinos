@@ -22,6 +22,7 @@ use Illuminate\Validation\Rule;
 use App\Services\CmsApiClient;
 use App\Services\CmsApiResponse;
 use Illuminate\Http\JsonResponse;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class AutoexclusionController extends Controller
 {
@@ -375,6 +376,273 @@ class AutoexclusionController extends Controller
  
         return response()->json(['message' => 'API no disponible'], 502);
     }
+  }
+
+  public function descargar(Request $request)
+  {
+      $validator = Validator::make($request->all(), [
+          'tipo'        => 'nullable|in:TODOS,NUEVOS,CAMBIARON,ELIMINADOS',
+          'desde'       => 'nullable|string',
+          'solicitado'  => 'nullable|integer',
+      ]);
+      if ($validator->fails()) {
+          return response()->json(['message' => $validator->errors()->first(), 'errors' => $validator->errors()], 422);
+      }
+  
+      // First request: the parameters that came (solicitados as a number).
+      // Following ones: the cursor.json of the previous page, as is.
+      $params = [];
+      foreach (['tipo', 'desde', 'solicitado'] as $k) {
+          $v = $request->input($k);
+          if ($v !== null && $v !== '') {
+              $params[$k] = $k === 'solicitado' ? (int) $v : (string) $v;
+          }
+      }
+      $cursor = json_encode($params, JSON_FORCE_OBJECT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  
+      // Up to 100 signed round trips: more than PHP's default 30 s
+      set_time_limit(0);
+  
+      $maxPages = 100;   // safety cut, like the script
+      $dir      = null;
+      $merged   = null;
+      $zipFile  = null;
+  
+      try {
+        $dir = tempnam(sys_get_temp_dir(), 'descarga');
+        if ($dir === false || ! unlink($dir) || ! mkdir($dir, 0700)) {
+          throw new \RuntimeException('No se pudo crear el directorio temporal.');
+        }
+        $csvFile = "$dir/merged.csv";
+        $merged  = fopen($csvFile, 'w+b');
+        if ($merged === false) {
+          throw new \RuntimeException('No se pudo crear el CSV unido.');
+        }
+
+        $header = null;
+        $base   = null;
+
+        for ($page = 1; ; $page++) {
+            if ($page > $maxPages) {
+              throw new \UnexpectedValueException("Se superó el máximo de $maxPages páginas");
+            }
+
+            $r = $this->CMS->post('descargar', ['body' => $cursor, 'content_type' => 'application/json']);
+            if (! $r->successful()) {
+              return $this->apiError($r);
+            }
+
+            $type = strtolower((string) $r->header('Content-Type'));
+            if (strpos($type, 'application/zip') !== 0) {
+              throw new \UnexpectedValueException(
+                "Página $page: se esperaba un ZIP y llegó '$type': ".substr($r->body, 0, 500)
+              );
+            }
+
+            $zipPath = "$dir/page.zip";
+            if (file_put_contents($zipPath, $r->body) === false) {
+              throw new \RuntimeException('No se pudo guardar la página.');
+            }
+            unset($r);   // the page can be big: don't keep it twice
+
+            $zip = new \ZipArchive();
+            if ($zip->open($zipPath) !== true) {
+              throw new \UnexpectedValueException("Página $page: el ZIP no se puede abrir");
+            }
+
+            $names = [];
+            for ($i = 0; $i < $zip->numFiles; $i++) {
+              $names[] = $zip->getNameIndex($i);
+            }
+
+            $csvs = array_values(array_filter($names, function ($name) {
+              return substr($name, -4) === '.csv';
+            }));
+            if (! $csvs) {
+              throw new \UnexpectedValueException("Página $page: el ZIP no contiene ningún .csv");
+            }
+
+            foreach ($csvs as $csv) {
+              $this->descargar_extractVerifiedCsv($zip, $names, $csv, "$dir/page.csv");
+
+              if ($base === null) {
+                // ae_bd_20260924034531_p1.csv -> ae_bd_20260924034531
+                $base = preg_replace('/_p\d+$/', '', basename($csv, '.csv'));
+              }
+
+              $this->descargar_appendCsvPage($merged, "$dir/page.csv", $csv, $header);
+            }
+
+            $next = in_array('cursor.json', $names, true) ? $zip->getFromName('cursor.json') : null;
+            $zip->close();
+
+            if ($next === null) {
+              break;   // no cursor: last page
+            }
+            if ($next === false) {
+              throw new \UnexpectedValueException("Página $page: no se pudo leer cursor.json");
+            }
+            if ($next === $cursor) {
+              throw new \UnexpectedValueException(
+                "Página $page: la API devolvió el mismo cursor, se corta para no entrar en loop"
+              );
+            }
+
+            $cursor = $next;
+        }
+
+        fclose($merged);
+        $merged = null;
+
+        $md5     = hash_file('md5', $csvFile);
+        $entries = max($this->descargar_countCsvRecords($csvFile) - 1, 0);   // minus the header
+        $base    = preg_replace('/[^A-Za-z0-9._-]/', '_', $base) ?: 'descarga';
+
+        $zipFile = tempnam(sys_get_temp_dir(), 'descarga');
+        $zip     = new \ZipArchive();
+        if ($zipFile === false || $zip->open($zipFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+          throw new \RuntimeException('No se pudo crear el ZIP.');
+        }
+        $zip->addFile($csvFile, "$base.csv");
+        $zip->addFromString("$base.md5", "$md5\n");
+        if (! $zip->close()) {
+          throw new \RuntimeException('No se pudo escribir el ZIP.');
+        }
+
+        Log::info('Descarga completa', ['paginas' => $page, 'entradas' => $entries, 'md5' => $md5]);
+
+        $response = response()->download($zipFile, "$base.zip", [
+            'Content-Type' => 'application/zip',
+            'X-Entradas'   => $entries,
+            'X-MD5'        => $md5,
+        ])->deleteFileAfterSend(true);
+
+        $zipFile = null;   // from here on, the response deletes it
+
+        return $response;
+      }
+      catch (\UnexpectedValueException $e) {
+        report($e);
+        return response()->json(['message' => $e->getMessage()], 502);
+      }
+      catch (\RuntimeException $e) {
+        report($e);
+        return response()->json(['message' => 'API no disponible'], 502);
+      }
+      finally {
+        if (is_resource($merged)) {
+          fclose($merged);
+        }
+        if ($zipFile !== null) {
+          @unlink($zipFile);
+        }
+        if ($dir !== null) {
+          $this->descargar_removeTempDir($dir);
+        }
+      }
+  }
+  
+  /** Extracts $csv to $dest and checks it against its .md5 (same base name) */
+  private function descargar_extractVerifiedCsv(\ZipArchive $zip, array $names, $csv, $dest)
+  {
+      $md5Name = substr($csv, 0, -4).'.md5';
+      if (! in_array($md5Name, $names, true)) {
+          throw new \UnexpectedValueException("Falta $md5Name para $csv");
+      }
+  
+      $expected = strtolower(preg_replace('/\s+/', '', (string) $zip->getFromName($md5Name)));
+      if (! preg_match('/^[0-9a-f]{32}$/', $expected)) {
+          throw new \UnexpectedValueException("$md5Name no contiene un md5 válido");
+      }
+  
+      $in  = $zip->getStream($csv);
+      $out = fopen($dest, 'wb');
+      if ($in === false || $out === false) {
+          throw new \RuntimeException("No se pudo extraer $csv");
+      }
+      $copied = stream_copy_to_stream($in, $out);
+      fclose($in);
+      fclose($out);
+      if ($copied === false) {
+          throw new \RuntimeException("No se pudo extraer $csv");
+      }
+  
+      $real = hash_file('md5', $dest);
+      if (! hash_equals($expected, $real)) {
+          throw new \UnexpectedValueException("md5 no coincide en $csv (esperado $expected, real $real)");
+      }
+  }
+  
+  private function descargar_appendCsvPage($out, $path, $name, &$header)
+  {
+      $in = fopen($path, 'rb');
+      if ($in === false) {
+          throw new \RuntimeException("No se pudo leer $name");
+      }
+  
+      try {
+          $first = fgets($in);
+          if ($first === false) {
+              return;   // a page without rows comes empty, without a header
+          }
+  
+          $line = rtrim($first, "\r\n");
+          if ($header !== null && $line !== $header) {
+              throw new \UnexpectedValueException("El header de $name no coincide con el de la primera página");
+          }
+  
+          // A page without a final newline would glue its last row to this page's first one
+          if (ftell($out) > 0) {
+              fseek($out, -1, SEEK_END);
+              $last = fread($out, 1);
+              fseek($out, 0, SEEK_END);
+              if ($last !== "\n") {
+                  fwrite($out, "\n");
+              }
+          }
+  
+          if ($header === null) {
+              $header = $line;
+              fwrite($out, $first);
+          }
+  
+          if (stream_copy_to_stream($in, $out) === false) {
+              throw new \RuntimeException("No se pudo copiar $name");
+          }
+      }
+      finally {
+          fclose($in);
+      }
+  }
+  
+  /** Records, not lines: a quoted field can span several lines (same as the script's awk) */
+  private function descargar_countCsvRecords($path)
+  {
+      $in = fopen($path, 'rb');
+      if ($in === false) {
+          throw new \RuntimeException('No se pudo leer el CSV unido.');
+      }
+  
+      $records = 0;
+      $quotes  = 0;
+      while (($line = fgets($in)) !== false) {
+          $quotes += substr_count($line, '"');
+          if ($quotes % 2 === 0) {
+              $records++;
+              $quotes = 0;
+          }
+      }
+      fclose($in);
+  
+      return $records;
+  }
+  
+  private function descargar_removeTempDir($dir)
+  {
+      foreach (glob("$dir/*") ?: [] as $file) {
+          @unlink($file);
+      }
+      @rmdir($dir);
   }
 
   private function apiError(CmsApiResponse $r, callable $map = null) : JsonResponse

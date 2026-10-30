@@ -1589,6 +1589,8 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
     Route::get('cambiarEstado', 'Autoexclusion\AutoexclusionController@cambiarEstado');
   });
 
+  Route::get('descargar', 'Autoexclusion\AutoexclusionController@descargar')->middleware('tiene_permiso:descargar_aes');
+
   Route::group(['middleware' => 'tiene_permiso:borrar_ae'],function (){
     Route::get('eliminar', 'Autoexclusion\AutoexclusionController@eliminar');
     Route::get('deseliminar', 'Autoexclusion\AutoexclusionController@deseliminar');
