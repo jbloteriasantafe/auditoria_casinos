@@ -1579,6 +1579,8 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
   Route::get('/', 'Autoexclusion\AutoexclusionController@index');
   Route::get('obtenerConHistorial','Autoexclusion\AutoexclusionController@obtenerConHistorial');
   Route::get('importacion','Autoexclusion\AutoexclusionController@importacion');
+  Route::get('mostrarFormulario/{id_formulario}', 'Autoexclusion\AutoexclusionController@mostrarFormulario');
+  Route::post('buscarAutoexcluidos', 'Autoexclusion\AutoexclusionController@buscarAutoexcluidos');
 
   Route::group(['middleware' => 'tiene_algun_permiso:agregar_ae,modificar_ae,aym_ae_plataformas'],function(){
     Route::get('calcularFechas','Autoexclusion\AutoexclusionController@calcularFechas');
@@ -1588,8 +1590,13 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
     Route::get('generarSolicitudFinalizacionAutoexclusion', 'Autoexclusion\AutoexclusionController@generarSolicitudFinalizacionAutoexclusion');
     Route::get('cambiarEstado', 'Autoexclusion\AutoexclusionController@cambiarEstado');
   });
+  Route::post('subirArchivo', 'Autoexclusion\AutoexclusionController@subirArchivo');
 
   Route::get('descargar', 'Autoexclusion\AutoexclusionController@descargar')->middleware('tiene_permiso:descargar_aes');
+  //Route::get('logsDescarga','Autoexclusion\AutoexclusionController@logsDescarga')->middleware('tiene_permiso:logs_descargar_aes');
+
+  Route::post('importarMasivo', 'Autoexclusion\AutoexclusionController@importarMasivo');
+  Route::get('logsCarga','Autoexclusion\AutoexclusionController@logsCarga');
 
   Route::group(['middleware' => 'tiene_permiso:borrar_ae'],function (){
     Route::get('eliminar', 'Autoexclusion\AutoexclusionController@eliminar');
@@ -1597,24 +1604,11 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
   });
 
   Route::get('/noticias', 'Autoexclusion\AutoexclusionController@indexNoticias');
-  Route::post('agregarAE', 'Autoexclusion\AutoexclusionController@agregarAE');
-  Route::post('subirArchivo', 'Autoexclusion\AutoexclusionController@subirArchivo');
-  Route::post('importarMasivo', 'Autoexclusion\AutoexclusionController@importarMasivo');
-  Route::get('existeAutoexcluido/{dni}', 'Autoexclusion\AutoexclusionController@existeAutoexcluido');
-  Route::get('generarEstado/{fecha_ae}/{dni}', 'Autoexclusion\AutoexclusionController@generarEstado');
-  Route::post('buscarAutoexcluidos', 'Autoexclusion\AutoexclusionController@buscarAutoexcluidos');
-  Route::get('buscarAutoexcluido/{id}', 'Autoexclusion\AutoexclusionController@buscarAutoexcluido');
-  Route::get('mostrarArchivo/{id_importacion}/{tipo_archivo}', 'Autoexclusion\AutoexclusionController@mostrarArchivo');
-  Route::get('mostrarFormulario/{id_formulario}', 'Autoexclusion\AutoexclusionController@mostrarFormulario');
+  Route::post('destruirPapel', 'Autoexclusion\AutoexclusionController@destruirPapel');
   
-  
-  Route::get('BDCSV', 'Autoexclusion\AutoexclusionController@BDCSV')->middleware('tiene_permiso:descargar_aes');
-  Route::get('logsDescarga','Autoexclusion\AutoexclusionController@logsDescarga')->middleware('tiene_permiso:logs_descargar_aes');
   //Solo superusuarios: el gate vive dentro del método, no hay permiso asociado.
   //Tiene que ir ANTES del {dni?} de abajo, que es catch-all y se lo comería.
-  Route::get('logsCarga','Autoexclusion\AutoexclusionController@logsCarga');
   Route::get('/{dni?}', 'Autoexclusion\AutoexclusionController@index');
-  Route::post('destruirPapel', 'Autoexclusion\AutoexclusionController@destruirPapel');
 });
 
 Route::group(['prefix' => 'informesAutoexcluidos', 'middleware' => 'tiene_permiso:ver_seccion_ae_informes_listado'], function () {
