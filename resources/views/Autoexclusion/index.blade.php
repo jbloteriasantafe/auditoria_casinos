@@ -367,10 +367,10 @@ input[required], select[required]{
       </button>
       @endif      
       @if($puede_borrar)
-      <button data-visible='{"deleted": 0}' data-js-click-eliminar="" class="btn btn-info info" type="button" value="" title="ELIMINAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-visible='{"deleted": 0}' data-js-click-eliminar-deseliminar-ae="/autoexclusion/eliminar" class="btn btn-info info" type="button" value="" title="ELIMINAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-trash"></i>
       </button>
-      <button data-visible='{"deleted": 1}' data-js-click-deseliminar="" class="btn btn-info info" type="button" value="" title="DESELIMINAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-visible='{"deleted": 1}' data-js-click-eliminar-deseliminar-ae="/autoexclusion/deseliminar" class="btn btn-info info" type="button" value="" title="DESELIMINAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-undo"></i>
       </button>
       @endif

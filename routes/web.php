@@ -1590,6 +1590,11 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
     Route::get('generarSolicitudFinalizacionAutoexclusion', 'Autoexclusion\AutoexclusionController@generarSolicitudFinalizacionAutoexclusion');
     Route::get('cambiarEstado', 'Autoexclusion\AutoexclusionController@cambiarEstado');
   });
+
+  Route::group(['middleware' => 'tiene_rol:superusuario'],function(){
+    Route::delete('eliminar','Autoexclusion\AutoexclusionController@eliminar');
+    Route::delete('deseliminar','Autoexclusion\AutoexclusionController@deseliminar');
+  });
   Route::post('subirArchivo', 'Autoexclusion\AutoexclusionController@subirArchivo');
 
   Route::get('descargar', 'Autoexclusion\AutoexclusionController@descargar')->middleware('tiene_permiso:descargar_aes');

@@ -1475,19 +1475,92 @@ class AutoexclusionController extends Controller
       });
   }
 
-  public function eliminarAE($id_autoexcluido){
-    DB::transaction(function() use($id_autoexcluido){
-      $ae = AE\Autoexcluido::find($id_autoexcluido);
-      if(is_null($ae)) return;
-      $fields = ['contacto', 'estado', 'importacion', 'encuesta'];
-      foreach($fields as $field){
-        if(!is_null($ae->$field)){
-          $ae->$field->delete();
+private function errorsFailResponse($errors_all, $errors) {
+    return response()->json([
+      'message' => implode('<br>', array_map(function($errlist, $k) {
+        // Ensure $errlist is an array before merging
+        $errlist = array_merge(
+          //[$k],
+          (array) $errlist
+        );
+        return implode('<br>', $errlist);
+      }, $errors_all, array_keys($errors_all))), // Pass the keys as the second array to array_map
+      'errors'  => $errors
+    ], 422);
+  }
+
+  private function validatorFailResponse($validator){
+    return $this->errorsFailResponse($validator->errors()->all(),$$validator->errors());
+  }
+
+  public function eliminar(Request $request){
+    $validator = Validator::make($request->all(),[
+      'id_autoexclusion' => 'required'
+    ],[
+      'id_autoexclusion.required' => 'Error falta el ID de autoexclusión'
+    ]);
+
+    if ($validator->fails()) {
+        return $this->validatorFailResponse($validator);
+    }
+
+    $id_autoexclusion = $request->id_autoexclusion;
+    $user = UsuarioController::getInstancia()->quienSoy()['usuario']->user_name;
+    $json = compact('id_autoexclusion','user');
+    $r = $this->CMS->post('appEliminar',compact('json'));
+
+    if (!$r->successful()) {
+        Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
+        $json_response = $r->json();
+        if($json_response && $r->status == 422){
+          return $this->errorsFailResponse($json_response,$json_response,422);
         }
-      }
-      $ae->delete();
-    });
-    return 1;
+        return response()->json(['message' => "API ERROR ".$r->status,'body' => $r->body],422);
+    }
+
+    $json_response = $r->json();
+
+    if($json_response !== null){
+      return response()->json($json_response);
+    }
+    else{
+      return response()->json(['message' => 'ELIMINADO']);
+    }
+  }
+
+  public function deseliminar(Request $request){
+    $validator = Validator::make($request->all(),[
+      'id_autoexclusion' => 'required'
+    ],[
+      'id_autoexclusion.required' => 'Error falta el ID de autoexclusión'
+    ]);
+
+    if ($validator->fails()) {
+        return $this->validatorFailResponse($validator);
+    }
+
+    $id_autoexclusion = $request->id_autoexclusion;
+    $user = UsuarioController::getInstancia()->quienSoy()['usuario']->user_name;
+    $json = compact('id_autoexclusion','user');
+    $r = $this->CMS->post('appDeseliminar',compact('json'));
+
+    if (!$r->successful()) {
+        Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
+        $json_response = $r->json();
+        if($json_response && $r->status == 422){
+          return $this->errorsFailResponse($json_response,$json_response,422);
+        }
+        return response()->json(['message' => "API ERROR ".$r->status,'body' => $r->body],422);
+    }
+
+    $json_response = $r->json();
+
+    if($json_response !== null){
+      return response()->json($json_response);
+    }
+    else{
+      return response()->json(['message' => 'DESELIMINADO']);
+    }
   }
 
   private function errorOut($map){

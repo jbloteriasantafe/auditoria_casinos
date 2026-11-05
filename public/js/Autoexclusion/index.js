@@ -829,6 +829,49 @@ $(document).on("click", "[data-js-click-editar-ae]", function (e) {
   $('[data-js-modal-ver-cargar-ae]').trigger('mostrar.modal',[tgt.attr('data-js-click-editar-ae'),tgt.val(),'EDITAR']);
 });
 
+$(document).on("click", "[data-js-click-eliminar-deseliminar-ae]", function (e) {
+  e.preventDefault();
+  const tgt = $(e.currentTarget);
+  const url = tgt.attr('data-js-click-eliminar-deseliminar-ae');
+  let mensaje = undefined;
+  let mensaje_base_exito = undefined;
+  let mensaje_base_error = undefined;
+  if(url.includes('deseliminar')){
+    mensaje = '¿DESEA DES-ELIMINAR EL AUTOEXCLUIDO?';
+    mensaje_base_exito = 'Des-eliminada autoexclusión';
+    mensaje_base_error = 'Error al des-eliminar la autoexclusión';
+  }
+  else{
+    mensaje = '¿DESEA ELIMINAR EL AUTOEXCLUIDO?';
+    mensaje_base_exito = 'Eliminada autoexclusión';
+    mensaje_base_error = 'Error al eliminar la autoexclusión';
+  }
+
+  $('[data-js-modal-eliminar]').trigger('mostrar',[{
+    mensaje: mensaje,
+    url: url,
+    url_params: {id_autoexclusion: tgt.val()},
+    mensaje_exito: null,
+    mensaje_error: null,
+    success: function(ae){
+      AUX.mensajeExito(`${mensaje_base_exito} DNI ${ae?.nro_dni} / ${ae?.estado_fecha}`);
+      $('[data-js-filtro-tabla]').trigger('buscar');
+    },
+    error: function(data){
+      let error = mensaje_base_error;
+      const responseJSON = data?.responseJSON ?? {};
+      const mensajeResponse = responseJSON?.mensaje ?? responseJSON?.message ?? null;
+      if(mensajeResponse !== null){
+        error+='<br>'+mensajeResponse;
+      }
+      AUX.mensajeError(error)
+      console.log(data);
+      $('[data-js-filtro-tabla]').trigger('buscar');
+    }
+  }]);
+});
+
+
 $(document).on("click", "#btnEliminar", function (e) {
   e.preventDefault();
   const id = $(this).val();
