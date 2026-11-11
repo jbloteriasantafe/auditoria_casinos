@@ -1594,6 +1594,7 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
   Route::group(['middleware' => 'tiene_rol:superusuario'],function(){
     Route::delete('eliminar','Autoexclusion\AutoexclusionController@eliminar');
     Route::delete('deseliminar','Autoexclusion\AutoexclusionController@deseliminar');
+    Route::post('forzarActualizacion','Autoexclusion\AutoexclusionController@forzarActualizacion');
   });
   Route::post('subirArchivo', 'Autoexclusion\AutoexclusionController@subirArchivo');
 

@@ -24,5 +24,5 @@ class PlataformaApuestaDeportiva extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['id_plataforma', 'nombre', 'codigo'];
+    protected $fillable = ['id_plataforma', 'nombre', 'codigo','api_common_name'];
 }

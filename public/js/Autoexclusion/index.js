@@ -11,7 +11,66 @@ $(document).ready(function(){
     const tgt = $(e.currentTarget);
     const selector = tgt.attr('data-js-click-mostrar-modal');
     //muestra modal
-    $(selector).modal("show");
+    $(selector).trigger('mostrar.modal')
+  });
+
+  $("[data-js-click-forzar-actualizacion]").click(function(e){
+    e.preventDefault();
+    const tgt = $(e.currentTarget);
+    const url = tgt.attr('data-js-click-forzar-actualizacion');
+    $('[data-js-modal-procesando]').modal('show');
+    AUX.POST(url,{},
+      function(data){
+        $('[data-js-modal-procesando]').modal('hide');
+        AUX.mensajeExito('Actualización forzada, aguarde la busqueda');
+        $('[data-js-filtro-tabla]').trigger('buscar');
+      },
+      function(data){
+        $('[data-js-modal-procesando]').modal('hide');
+        const json = data.responseJSON ?? {};
+        AUX.mensajeError(json?.mensaje ?? json?.message ?? '');
+      }
+    );
+  });
+
+  $('[data-js-modal-carga-masiva]').each(function(_,Mobj){
+    const M = $(Mobj);
+
+    M.on('mostrar.modal',function(e,params){
+      M.find('[name]').val('');
+      M.modal("show");
+    });
+
+    M.find('[data-js-click-trigger-click]').click(function(e){
+      const tgt = $(e.currentTarget);
+      M.find(tgt.attr('data-js-click-trigger-click')).trigger('click');
+    });
+
+    M.find('[data-js-change-set-filename]').change(function(e){
+      const tgt = $(e.currentTarget);
+      M.find(tgt.attr('data-js-change-set-filename')).val(
+        e.currentTarget?.files?.[0]?.name ?? ''
+      );
+    });
+
+
+  });
+
+    //Botón importar masivo
+    $('#btn-importar-masivo').click(function(e){
+      e.preventDefault();
+      $('#modalImportarMasivo').modal('show');
+      $('#mensajeExitoImportacion').hide();
+      $('#mensajeErrorImportacion').hide();
+      $('#selectCasinoImportacion').val('');
+      $('#archivoImportacion').val('');
+      $('#archivoImportacionText').val('');
+      //Todavía no se importó nada: cerrar el modal es cancelar.
+      resetearBotonCerrarImportacion();
+    });
+
+  $('[data-js-modal-formularios]').on('mostrar.modal',function(e,params){
+    $(e.currentTarget).modal("show");
   });
 
   $('[data-js-setear-plataforma]').each(function(){
@@ -224,7 +283,9 @@ $(document).ready(function(){
       const filterFunction = function(attr){
         const check_params = {
           modo: M.attr('data-modo'),
-          resolucion: M.find('[name="estado_resolucion"]').val()
+          resolucion: M.find('[name="estado_resolucion"]').val(),
+          deleted: M.find('[name="deleted"]').val(),
+          encuesta: M.find('[name="encuesta"]').val()
         };
               
         return function(_,r_obj){
@@ -397,6 +458,23 @@ $(document).ready(function(){
         });
         window.open(tgt.attr('href')+'?'+params.toString(),'_blank');
       })
+
+      const cambiarModalPorParametros = function(){
+        //La pestaña activa, sino la primera que sea visible
+        const currTab = M.find('.active[data-js-tab]');
+        const otherTabs = M.find('[data-js-tab]').not(currTab);
+        const allTabs = $.merge($.merge($(),currTab),otherTabs);
+
+        setReadonly();
+        setVisible();
+
+        allTabs.each(function(idx,t){
+          if($(t).css('display') != 'none'){
+            $(t).click();
+            return false;//break
+          }
+        });
+      };
             
       const render = function(ae,historial,mantener_historial = false){
         const form = M.find('form');
@@ -410,8 +488,8 @@ $(document).ready(function(){
         if(ae !== undefined){
           fill(M,null,ae ?? {});
         }
-        setReadonly();
-        setVisible();  
+
+        cambiarModalPorParametros();
         
         (mantener_historial?
            M.find('[data-js-select-historial]')
@@ -426,9 +504,10 @@ $(document).ready(function(){
           })
         );
 
-        M.find('[data-js-tab]').eq(0).click();
         M.find('[data-js-change-set-autocomplete]').trigger('change');
       };
+
+      M.find('[data-js-change-cambia-modal]').change(cambiarModalPorParametros);
       
       M.find('[data-js-select-historial]').change(function(e){
         const tgt = $(e.currentTarget);
@@ -518,21 +597,6 @@ $(document).ready(function(){
         );
       });
     });
-
-
-
-    //Botón importar masivo
-    $('#btn-importar-masivo').click(function(e){
-      e.preventDefault();
-      $('#modalImportarMasivo').modal('show');
-      $('#mensajeExitoImportacion').hide();
-      $('#mensajeErrorImportacion').hide();
-      $('#selectCasinoImportacion').val('');
-      $('#archivoImportacion').val('');
-      $('#archivoImportacionText').val('');
-      //Todavía no se importó nada: cerrar el modal es cancelar.
-      resetearBotonCerrarImportacion();
-    });
 });
 
 function generarFilaTabla(molde,ae) {
@@ -559,9 +623,12 @@ function generarFilaTabla(molde,ae) {
     }
   }
 
+  fila.find('.origen').text(CASINOS?.[ae.origen] ?? PLATAFORMAS?.[ae.origen] ?? PLATAFORMAS_DEPORTIVAS?.[ae.origen] ?? ae.origen);//reverse map para que aparezca igual que en el <select>
+
   fila.find('button').val(ae.id_autoexclusion);
 
-  if(!(CASINOS_USUARIO.includes(ae.origen) || PLATAFORMAS_USUARIO.includes(ae.origen))){
+  //@TODO: cambiar para que se envie la unidad administrativa de donde se cargo
+  if(!(ae.origen in CASINOS_USUARIO || ae.origen in PLATAFORMAS_USUARIO || ae.origen in PLATAFORMAS_DEPORTIVAS_USUARIO || IDENTITY == ae.origen)){
     fila.find('[data-origen-exclusivo]').remove();
   }
   
@@ -587,38 +654,43 @@ function generarFilaTabla(molde,ae) {
     const molde = $('[data-molde-popover-importar]');
     const replaceStrs = JSON.parse(molde.attr('data-replace-str'));
     let popover_importar = molde.clone().removeAttr('data-molde-popover-importar').removeAttr('data-replace-str');
-    popover_importar = $(
-      popover_importar[0].outerHTML
-      .replaceAll(replaceStrs.nro_dni,ae.nro_dni)
-      .replaceAll(replaceStrs.id_autoexclusion,ae.id_autoexclusion)
-    );
-    for(const text in (IMPORTACIONES ?? {})){
-      const val = IMPORTACIONES[text];
-      popover_importar.attr('data-css-'+val,ae?.[val]? '1' : '0');
+    if(popover_importar.length){
+      popover_importar = $(
+        popover_importar[0].outerHTML
+        .replaceAll(replaceStrs.nro_dni,ae.nro_dni)
+        .replaceAll(replaceStrs.id_autoexclusion,ae.id_autoexclusion)
+      );
+      for(const text in (IMPORTACIONES ?? {})){
+        const val = IMPORTACIONES[text];
+        popover_importar.attr('data-css-'+val,ae?.[val]? '1' : '0');
+      }
+      fila.find('[data-js-click-mostrar-popover-adjuntar]').attr('data-content',popover_importar[0].outerHTML ?? '');
+      fila.find('[data-js-click-mostrar-popover-adjuntar]').popover({ sanitize: false });
     }
-    fila.find('[data-js-click-mostrar-popover-adjuntar]').attr('data-content',popover_importar[0].outerHTML ?? '');
-    fila.find('[data-js-click-mostrar-popover-adjuntar]').popover({ sanitize: false });
   }
   {
     let papel_destruido = ae?.papel_destruido ?? -1;
-    if(CASINOS_USUARIO_FISICOS.indexOf(ae.origen) == -1){
+    if(!(ae.origen in CASINOS)){
       papel_destruido = -1;//Si tiene plataforma, no puede tener papel, saco todo
     }
     
     fila.find('[data-js-click-mostrar-popover-papel-destruido]').filter(`[data-js-click-mostrar-popover-papel-destruido!="${papel_destruido}"]`).remove();
     let popover_content = $(`[data-molde-popover-papel="${papel_destruido}"]`).clone()
     .removeAttr('data-molde-popover-papel');
-    const replaceStr = JSON.parse(popover_content.attr('data-replace-str'));
-    popover_content = popover_content.removeAttr('data-replace-str');
-    popover_content = $(
-      popover_content[0].outerHTML
-      .replaceAll(replaceStr.papel_destruido_by,ae.papel_destruido_by ?? '')
-      .replaceAll(replaceStr.papel_destruido_at,ae.papel_destruido_at ?? '')
-      .replaceAll(replaceStr.id_autoexclusion,ae.id_autoexclusion)
-    );
 
-    fila.find('[data-js-click-mostrar-popover-papel-destruido]').attr('data-content',popover_content?.[0]?.outerHTML ?? '');
-    fila.find('[data-js-click-mostrar-popover-papel-destruido]').popover({ sanitize: false });
+    if(popover_content.length && ae.origen in CASINOS_USUARIO){
+      const replaceStr = JSON.parse(popover_content.attr('data-replace-str'));
+      popover_content = popover_content.removeAttr('data-replace-str');
+      popover_content = $(
+        popover_content[0].outerHTML
+        .replaceAll(replaceStr.papel_destruido_by,ae.papel_destruido_by ?? '')
+        .replaceAll(replaceStr.papel_destruido_at,ae.papel_destruido_at ?? '')
+        .replaceAll(replaceStr.id_autoexclusion,ae.id_autoexclusion)
+      );
+
+      fila.find('[data-js-click-mostrar-popover-papel-destruido]').attr('data-content',popover_content?.[0]?.outerHTML ?? '');
+      fila.find('[data-js-click-mostrar-popover-papel-destruido]').popover({ sanitize: false });
+    }
   }
   
   return fila;

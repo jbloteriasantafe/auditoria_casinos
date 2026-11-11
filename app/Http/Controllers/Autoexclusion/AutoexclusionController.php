@@ -61,6 +61,7 @@ class AutoexclusionController extends Controller
       else{
         $catalog = json_decode($catalog->body,true);
       }
+
       UsuarioController::getInstancia()->agregarSeccionReciente('Autoexclusión' , 'autoexclusion');
       $usuario = UsuarioController::getInstancia()->quienSoy()['usuario'];
       $estados_autoexclusion = AE\NombreEstadoAutoexclusion::all();
@@ -73,37 +74,66 @@ class AutoexclusionController extends Controller
         $estados_elegibles = AE\NombreEstadoAutoexclusion::whereIn('id_nombre_estado',[3])->get();
       }
       
-      $casinos_usuario = $usuario->casinos;
+      $casinos = Casino::all();
+      $casinos_usuario = null;
       if($usuario->es_superusuario){
-        $casinos_usuario = Casino::all();
+        $casinos_usuario = $casinos;
+      }
+      else{
+        $casinos_usuario = $usuario->casinos;
       }
       
-      //@TODO: Agregar relación por entidad?
-      $plataformas_usuario = $usuario->tienePermiso('aym_ae_plataformas')? Plataforma::whereIn(
-        'id_plataforma',
-        DB::table('plataforma_tiene_casino')
-        ->whereIn('id_casino',$casinos_usuario->pluck('id_casino'))
-        ->get()->pluck('id_plataforma')
-      )->get() : [];
-      return view('Autoexclusion.index', ['juegos' => AE\JuegoPreferidoAE::all(),
-                                          'ocupaciones' => AE\OcupacionAE::all(),
-                                          'casinos' => Casino::all(),
-                                          'casinos_usuario' => $casinos_usuario,
-                                          'plataformas' => Plataforma::all(),
-                                          //Plataformas de apuestas deportivas (ids >= 1001, tabla propia).
-                                          //Sólo se usan para la carga masiva y para poder buscar/mostrar lo importado.
-                                          'plataformas_deportivas' => NotasUnificadasController::obtenerPlataformasDeportivas(),
-                                          'plataformas_usuario' => $plataformas_usuario,
-                                          'usuario' => $usuario,
-                                          'frecuencias' => AE\FrecuenciaAsistenciaAE::all(),
-                                          'estados_autoexclusion' => $estados_autoexclusion,
-                                          'estados_elegibles' => $estados_elegibles,
-                                          'estados_civiles' => AE\EstadoCivilAE::all(),
-                                          'capacitaciones' => AE\CapacitacionAE::all(),
-                                          'dni' => $dni,
-                                          'catalog' => $catalog,
-                                          'identity' => $this->CMS->identity()
-                                        ]);
+
+      $plataformas = Plataforma::all();
+
+      //Plataformas de apuestas deportivas (ids >= 1001, tabla propia).
+      //Sólo se usan para la carga masiva y para poder buscar/mostrar lo importado.
+      $plataformas_deportivas = NotasUnificadasController::obtenerPlataformasDeportivas();;
+
+      $plataformas_usuario = collect([]);
+      $plataformas_deportivas_usuario = collect([]);
+      if($usuario->es_superusuario){
+        $plataformas_usuario = $plataformas;
+        $plataformas_deportivas_usuario = $plataformas_deportivas;
+      }
+      else if($usuario->tienePermiso('aym_ae_plataformas')){
+        $plataformas_usuario = Plataforma::whereIn( //@TODO: Agregar relación por entidad a Usuario
+          'id_plataforma',
+          DB::table('plataforma_tiene_casino')
+          ->whereIn('id_casino',$casinos_usuario->pluck('id_casino'))
+          ->get()->pluck('id_plataforma')
+        )->get();
+      }
+
+      
+      foreach([
+        'casinos','plataformas','plataformas_deportivas',
+        'casinos_usuario','plataformas_usuario','plataformas_deportivas_usuario',
+      ] as $var){
+        $$var = ($$var)->mapWithKeys(function($v){
+          $ret = [];
+          $ret[$v->nombre] = $v->api_common_name;
+          return $ret;
+        })->toArray();
+      }
+
+      $frontend_origen_map = array_flip(array_merge($casinos,$plataformas,$plataformas_deportivas));
+
+      return view('Autoexclusion.index', [
+        'casinos' => $casinos,
+        'plataformas' => $plataformas,
+        'plataformas_deportivas' => $plataformas_deportivas,
+        'casinos_usuario' => $casinos_usuario,
+        'plataformas_deportivas_usuario' => $plataformas_deportivas_usuario,
+        'plataformas_usuario' => $plataformas_usuario,
+        'usuario' => $usuario,
+        'estados_autoexclusion' => $estados_autoexclusion,
+        'estados_elegibles' => $estados_elegibles,
+        'dni' => $dni,
+        'catalog' => $catalog,
+        'frontend_origen_map' => $frontend_origen_map,
+        'identity' => $this->CMS->identity()
+      ]);
     }
 
     public function indexNoticias($dni = ''){
@@ -192,29 +222,10 @@ class AutoexclusionController extends Controller
   }
 
   public function calcularFechas(Request $request){
-    $front_to_back = [
-      'id_autoexclusion' => 'id_autoexclusion',
-      'nro_dni' => 'nro_dni',
-      'estado_fecha' => 'fecha_autoexclusion',
-      'estado_alcance_interjurisdiccional' => 'alcance_interjurisdiccional',
-      'estado_años_adicionales' => 'años_adicionales',
-      'estado_fecha_finalizacion' => 'fecha_finalizacion'
-    ];
-
-    $json = [];
-    foreach($front_to_back as $front => $back){
-      $json[$back] = $request[$front] ?? null;
-    }
-
+    $json = $request->all();
     $r = $this->CMS->post('appCalcularFechas',compact('json'));
     if ($r->successful()) {
       $json_response = $r->json();
-      foreach($front_to_back as $front => $back){
-        if(isset($json_response[$back])){
-          $json_response[$front] = $json_response[$back];
-          unset($json_response[$back]);
-        }
-      }
       if(isset($json_response['es_primer_ae'])){
         $json_response['es_primer_ae'] = $json_response['es_primer_ae']? 1 : 0;
       }
@@ -223,12 +234,22 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response){
-          foreach($front_to_back as $front => $back){
-            if(isset($json_response[$back])){
-              $json_response[$front] = $json_response[$back];
-              unset($json_response[$back]);
-            }
-          }
+          return response()->json($json_response,422);  
+        }
+        return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
+    }
+  }
+
+  public function forzarActualizacion(Request $request){
+    $json = $request->all();
+    $r = $this->CMS->post('appForzarActualizacion',compact('json'));
+    if ($r->successful()) {
+      $json_response = $r->json();
+      return $json_response ?? $r->body;
+    } else {
+        Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
+        $json_response = $r->json();
+        if($json_response){
           return response()->json($json_response,422);  
         }
         return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
@@ -307,11 +328,11 @@ class AutoexclusionController extends Controller
   private function errores_API_a_front($err_json){
     $new_err_json = [];
     foreach($err_json as $k => $err_list){
+      $new_err_json[$k] = [];
       if(!is_array($err_list)){
-        $new_err_json[$k] = $err_list;
+        $new_err_json[$k][] = $err_list;
         continue;
       }
-      $new_err_json[$k] = [];
       foreach($err_list as $err){
         $new_err_json[$k][] = self::$CMS_errores[$err] ?? $err;
       }
@@ -652,7 +673,6 @@ class AutoexclusionController extends Controller
   private function apiError(CmsApiResponse $r, callable $map = null) : JsonResponse
   {
       Log::warning('API error', ['status' => $r->status, 'verified' => $r->verified, 'body' => $r->body]);
-  
       try {
           $body = $r->json();
       }
@@ -1939,15 +1959,15 @@ private function errorsFailResponse($errors_all, $errors) {
             // 3. Define Column Mappings (Aliases)
             // Function to retrieve value by list of possible keys
             $getVal = function($aliases) use ($col_map) {
-                foreach ($aliases as $alias) {
-                    if (isset($col_map[$alias])) return $col_map[$alias];
+                foreach($aliases as $alias) {
+                    if(isset($col_map[$alias])) return $col_map[$alias];
                 }
                 return null;
             };
 
             // Map Column Indices
             $idx_dni          = $getVal(['dni', 'documento', 'nro_dni']);
-            $idx_fecha_ae     = $getVal(['date se set', 'date_se_set', 'fecha_exclusion', 'fecha_solicitud', 'fecha_ae']);
+            $idx_fecha_ae     = $getVal(['date se set', 'date_se_set','fecha_autoexclusion','fecha','fecha_exclusion', 'fecha_solicitud', 'fecha_ae']);
             $idx_geo_city     = $getVal(['city', 'localidad', 'player_city', 'nombre_localidad']);
             $idx_geo_prov     = $getVal(['province', 'provincia', 'nombre_provincia']);
             $idx_domicilio    = $getVal(['address', 'addres', 'domicilio', 'calle']);
@@ -1970,6 +1990,11 @@ private function errorsFailResponse($errors_all, $errors) {
                  fclose($handle);
                  // Fallback: try to see if it's single column? No, header detection logs will show.
                  throw new \Exception("No se encontro la columna DNI en el archivo. (Columnas encontradas: " . implode(',', $header) . ")");
+            }
+            if ($idx_fecha_ae === null) {
+                 fclose($handle);
+                 // Fallback: try to see if it's single column? No, header detection logs will show.
+                 throw new \Exception("No se encontro la columna FECHA AE en el archivo. (Columnas encontradas: " . implode(',', $header) . ")");
             }
 
             Log::info("ImportarMasivo: Target " . ($id_plataforma ? "Plat $id_plataforma" : "Cas $id_casino") . ", Delim '$delimiter'");

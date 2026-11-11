@@ -4,7 +4,7 @@
 @endsection
 
 <?php
-$puede_manejar_papel = $usuario->es_superusuario;
+$puede_manejar_papel = $usuario->es_superusuario;//$usuario->es_superusuario || $usuario->tienePermiso('modificar_ae');
 $puede_agregar   = $usuario->es_superusuario || $usuario->tienePermiso('agregar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
 $puede_modificar = $usuario->es_superusuario || $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
 $puede_ver_formularios = $puede_agregar || $puede_modificar;
@@ -158,6 +158,14 @@ input[required], select[required]{
       FORMULARIOS
     </button>
     @endif
+
+    @if($usuario->es_superusuario)
+    &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;
+    <button data-js-click-forzar-actualizacion="/autoexclusion/forzarActualizacion" class="btn btn-secondary" type="button" value="" title="DESCARGAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <i class="fa fa-retweet"></i>
+      FORZAR ACTUALIZACIÓN
+    </button>
+    @endif
   </div>
   @endslot
   
@@ -229,7 +237,7 @@ input[required], select[required]{
       <h5>Origen</h5>
       <select name="origen" id="buscadorOrigen" class="form-control selectCasinos" data-js-setear-plataforma="#selectEscondidoPlataforma">
         @foreach($catalog['origen'] as $text => $val)
-        <option  {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
+        <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
         @endforeach
       </select>
     </div>
@@ -332,37 +340,39 @@ input[required], select[required]{
       <button data-js-click-ver-ae="/autoexclusion/obtenerConHistorial" class="btn btn-info info" type="button" value="" title="VER MÁS" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-search-plus"></i>
       </button>
+      
       @if($puede_modificar)
-      <button data-origen-exclusivo data-js-click-cambiar-estado='{"url": "/autoexclusion/cambiarEstado","de": "Vigente", "a": "Fin. por AE"}' data-visible='{"estado": "Vigente","estado_transicionable": "Fin. por AE"}' data-es_primer_ae-visible="1" class="btn btn-info info" type="button" value="" title="FINALIZAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-origen-exclusivo data-js-click-cambiar-estado='{"url": "/autoexclusion/cambiarEstado","de": "Vigente", "a": "Fin. por AE"}' data-visible='{"estado": "Vigente","estado_transicionable": "Fin. por AE","deleted": 0}' class="btn btn-info info" type="button" value="" title="FINALIZAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-ban"></i>
       </button>
-      <button data-origen-exclusivo data-js-click-cambiar-estado='{"url": "/autoexclusion/cambiarEstado","de": "Pendiente de val.", "a": "Vigente"}' data-visible='{"estado": "Pendiente de val.","estado_transicionable": "Vigente"}' data-estado-visible="" class="btn btn-info info" type="button" value="" title="'VALIDAR'" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-origen-exclusivo data-js-click-cambiar-estado='{"url": "/autoexclusion/cambiarEstado","de": "Pendiente de val.", "a": "Vigente"}' data-visible='{"estado": "Pendiente de val.","estado_transicionable": "Vigente","deleted": 0}' data-estado-visible="" class="btn btn-info info" type="button" value="" title="'VALIDAR'" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-check"></i>
       </button>
+      @endif
+
       @if($usuario->es_superusuario)
-      <button data-js-click-editar-ae="/autoexclusion/obtenerConHistorial" class="btn btn-info info" type="button" value="" title="EDITAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-visible='{"deleted": 0}' data-js-click-editar-ae="/autoexclusion/obtenerConHistorial" class="btn btn-info info" type="button" value="" title="EDITAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-pencil-alt"></i>
       </button>
       @elseif($puede_modificar)
-      <button data-origen-exclusivo data-visible='{"estado": "Pendiente de val."}' data-js-click-editar-ae="/autoexclusion/obtenerConHistorial" class="btn btn-info info" type="button" value="" title="EDITAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-origen-exclusivo data-visible='{"deleted": 0, "estado": "Pendiente de val."}' data-js-click-editar-ae="/autoexclusion/obtenerConHistorial" class="btn btn-info info" type="button" value="" title="EDITAR" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-pencil-alt"></i>
       </button>
       @endif
 
-      @endif
       @if($puede_subir_archivos)
-      <a data-origen-exclusivo data-js-click-mostrar-popover-adjuntar class="btn btn-info info" role="button" value="" title="SUBIR ARCHIVOS" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
+      <a data-visible='{"deleted": 0}' data-origen-exclusivo data-js-click-mostrar-popover-adjuntar class="btn btn-info info" role="button" value="" title="SUBIR ARCHIVOS" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
         <i class="fa fa-fw fa-folder-open"></i>
       </a>
       @endif
       @if($puede_agregar)
-      <button data-js-click-generar-pdf="/autoexclusion/generarSolicitudAutoexclusion" class="btn btn-info info" type="button" value="" title="GENERAR SOLICITUD AE" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-visible='{"deleted": 0}' data-js-click-generar-pdf="/autoexclusion/generarSolicitudAutoexclusion" class="btn btn-info info" type="button" value="" title="GENERAR SOLICITUD AE" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="far fa-fw fa-file-alt"></i>
       </button>
-      <button data-origen-exclusivo data-visible='{"estado": "Vencido"}' data-js-click-generar-pdf="/autoexclusion/generarConstanciaReingreso" class="btn btn-info imprimir" type="button" value="" title="GENERAR CONSTANCIA DE REINGRESO" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-origen-exclusivo data-visible='{"deleted": 0,"estado": "Vencido"}' data-js-click-generar-pdf="/autoexclusion/generarConstanciaReingreso" class="btn btn-info imprimir" type="button" value="" title="GENERAR CONSTANCIA DE REINGRESO" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-print"></i>
       </button>
-      <button data-origen-exclusivo data-visible='{"estado": "Fin. por AE","es_primer_ae": 1,"estado_resolucion": "983"}' data-js-click-generar-pdf="/autoexclusion/generarSolicitudFinalizacionAutoexclusion" class="btn btn-info imprimir" type="button" value="" title="GENERAR SOLICITUD DE FINALIZACION" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+      <button data-origen-exclusivo data-visible='{"deleted": 0,"estado": "Fin. por AE","es_primer_ae": 1,"estado_resolucion": "983"}' data-js-click-generar-pdf="/autoexclusion/generarSolicitudFinalizacionAutoexclusion" class="btn btn-info imprimir" type="button" value="" title="GENERAR SOLICITUD DE FINALIZACION" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-print"></i>
       </button>
       @endif      
@@ -377,13 +387,13 @@ input[required], select[required]{
     </td>
     @if($puede_manejar_papel)
     <td style="flex: 0.8;">
-      <a data-js-click-mostrar-popover-papel-destruido="-1"                      class="btn btn-info" role="button" value="" title="SIN PAPELES"        tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
+      <a data-visible='{"deleted": 0}' data-js-click-mostrar-popover-papel-destruido="-1"                      class="btn btn-info" role="button" value="" title="SIN PAPELES"        tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
         <i class="fa fa-ban hover-pointer" style="color: orange !important;"></i>
       </a>
-      <a data-js-click-mostrar-popover-papel-destruido="0" data-origen-exclusivo class="btn btn-info" role="button" value="" title="PAPEL NO DESTRUIDO" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
+      <a data-visible='{"deleted": 0}' data-js-click-mostrar-popover-papel-destruido="0" data-origen-exclusivo class="btn btn-info" role="button" value="" title="PAPEL NO DESTRUIDO" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
         <i class="fa fa-indent" style="transform: rotate(67deg);"></i>
       </a>
-      <a data-js-click-mostrar-popover-papel-destruido="1"                       class="btn btn-info" role="button" value="" title="PAPEL DESTRUIDO"    tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
+      <a data-visible='{"deleted": 0}' data-js-click-mostrar-popover-papel-destruido="1"                       class="btn btn-info" role="button" value="" title="PAPEL DESTRUIDO"    tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
         <i class="fa fa-check hover-pointer" style="color: #00C853 !important;"></i>
       </a>
     </td>
@@ -395,7 +405,7 @@ input[required], select[required]{
 </div> <!-- col-xs-10 -->
 
 @if($puede_subir_archivos)
-{{-- Lo pongo en php normnal para que no se rompa el syntax highlight --}}
+{{-- Lo pongo en php normal para que no se rompa el syntax highlight --}}
 <style>
   <?php foreach(($catalog['importaciones'] ?? []) as $text => $val): ?>
     .popover-importaciones[data-css-<?=$val?>="0"] [data-css-<?=$val?>] {
@@ -558,7 +568,6 @@ input[required], select[required]{
   <span data-mostrar='[{"modo": "VER"}]'>VER AUTOEXCLUIDO</span>
   <span data-mostrar='[{"modo": "NUEVO"}]'>NUEVO AUTOEXCLUIDO</span>
   <span data-mostrar='[{"modo": "EDITAR"}]'>MODIFICAR AUTOEXCLUIDO</span>
-  <span data-mostrar='[{"modo": "ADJUNTAR"}]'>ADJUNTAR A AUTOEXCLUIDO</span>
   @endslot
   @slot('cuerpo')
   <div style="padding-bottom: 1rem;width: 100%;display: flex;align-items: center;justify-content: flex-end;" data-mostrar='[{"modo": "VER"}]'>
@@ -588,29 +597,35 @@ input[required], select[required]{
     </div>
     <div class="pestaña" data-autoexclusion>
       <div class="col-md-12">
+        <?php 
+        $todas_las_resoluciones = json_encode(
+          collect(array_values($catalog['estado_resolucion']))->filter()->map(function($r){
+            return ['resolucion' => ($r.'')];
+          })->values()->toArray()
+        );
+        ?>
         <div class="col-md-4">
           <h5>DNI</h5>
           @if($usuario->es_superusuario)
-          <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"}]'>
           @else
-          <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"},{"modo": "EDITAR"},{"modo": "ADJUNTAR"}]'>
+          <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"},{"modo": "EDITAR"}]'>
           @endif
+        </div>
+        <div class="col-md-4">
+          <h5>Fecha</h5>
+          @component('Components/inputFecha',[
+            'attrs' => "name='estado_fecha' data-js-change-calcular-fechas='autoexclusion/calcularFechas'",
+            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"}]\' style="padding: 0 !important;margin: 0 !important;"'
+          ])
+          @endcomponent
         </div>
         <div class="col-md-4">
           <h5>Origen</h5>
           <select class="form-control" name="origen"  data-readonly='[{"modo": "*"}]'>
             @foreach($catalog['origen'] as $text => $val)
             @continue($val === "")
-            <option value="{{$val}}">{{$text}}</option>
-            @endforeach
-          </select>
-        </div>
-        <div class="col-md-4">
-          <h5>Primer AE</h5>
-          <select class="form-control" name="es_primer_ae" data-readonly='[{"modo": "*"}]'>
-            @foreach($catalog['es_primer_ae'] as $text => $val)
-            @continue($val === "")
-            <option value="{{$val}}">{{$text}}</option>
+            <option value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
             @endforeach
           </select>
         </div>
@@ -619,7 +634,7 @@ input[required], select[required]{
           <input name="id_autoexcluido" class="form-control" data-readonly='[{"modo":"*"}]'>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;" data-mostrar={{$todas_las_resoluciones}}>
         <div class="col-md-4">
           <h5>Resolución</h5>
           <select class="form-control" name="estado_resolucion" data-readonly='[{"modo": "*"}]' style="text-align: center;">
@@ -630,16 +645,15 @@ input[required], select[required]{
           </select>
         </div>
         <div class="col-md-4">
-          <h5>Fecha</h5>
-          @component('Components/inputFecha',[
-            'attrs' => "name='estado_fecha' data-js-change-calcular-fechas='autoexclusion/calcularFechas'",
-            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"},{"modo": "ADJUNTAR"}]\' style="padding: 0 !important;margin: 0 !important;"'
-          ])
-          @endcomponent
-        </div>
-        <div class="col-md-4">
           <h5>Estado</h5>
-          <select class="form-control" name="estado" data-readonly='[{"modo": "*"}]' style="text-align: center;">
+          <select class="form-control" name="estado" 
+            @if($usuario->es_superusuario)
+            data-readonly='[{"modo": "VER"}]'
+            @else
+            data-readonly='[{"modo": "*"}]'
+            @endif
+
+            style="text-align: center;">
             @foreach($catalog['nombre_estado'] as $text => $val)
             <option value="{{$val}}">{{$text}}</option>
             @endforeach
@@ -650,19 +664,28 @@ input[required], select[required]{
         <div class="col-md-12">
           <h5>Res. 983</h5>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
+          <h5>Primera autoexclusión</h5>
+          <select class="form-control" name="es_primer_ae" data-readonly='[{"modo": "*"}]'>
+            @foreach($catalog['es_primer_ae'] as $text => $val)
+            @continue($val === "")
+            <option value="{{$val}}">{{$text}}</option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-3">
           <h5>Fecha Finalizable</h5>
           <input class="form-control" name="estado_fecha_finalizable" data-readonly='[{"modo": "*"}]'>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <h5>Fecha Finalizado</h5>
           @component('Components/inputFecha',[
             'attrs' => "name='estado_fecha_finalizacion' data-js-change-calcular-fechas='autoexclusion/calcularFechas'",
-            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"},{"modo": "ADJUNTAR"}]\' style="padding: 0 !important;margin: 0 !important;"'
+            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"}]\' style="padding: 0 !important;margin: 0 !important;"'
           ])
           @endcomponent
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <h5>Fecha Finalizable Vencimiento</h5>
           <input class="form-control" name="estado_fecha_finalizable_vencimiento" data-readonly='[{"modo": "*"}]'>
         </div>
@@ -673,9 +696,13 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Alcance Interjurisdiccional</h5>
-          <select class="form-control" name="estado_alcance_interjurisdiccional" style="text-align: center;" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <select class="form-control" name="estado_alcance_interjurisdiccional" style="text-align: center;" data-readonly='[{"modo": "VER"}]'>
             @foreach($catalog['estado_alcance_interjurisdiccional'] as $text => $val)
-            <option value="{{$val}}" {{($text=='NO')? 'default selected' : ''}}>{{$text}}</option>
+            @if($val === '')
+            <option value="{{$val}}" default selected>- SELECCIONE -</option>
+            @else
+            <option value="{{$val}}">{{$text}}</option>
+            @endif
             @endforeach
           </select>
         </div>
@@ -685,13 +712,39 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Años adicionales</h5>
-          <input class="form-control" name="estado_años_adicionales" data-js-change-calcular-fechas="autoexclusion/calcularFechas" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="estado_años_adicionales" data-js-change-calcular-fechas="autoexclusion/calcularFechas" data-readonly='[{"modo": "VER"}]'>
         </div>
       </div>
-      <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;">
+      <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;" data-mostrar={{$todas_las_resoluciones}}>
         <div class="col-md-6">
           <h5>Fecha Vencimiento</h5>
           <input class="form-control" name="estado_fecha_vencimiento" data-readonly='[{"modo": "*"}]'>
+        </div>
+      </div>
+      <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;" data-mostrar='[{"modo": "VER"}]'>
+        <div class="col-md-12">
+          <h5>Auditoria</h5>
+        </div>
+        <div class="col-md-4">
+          <h5>Origen</h5>
+          <input class="form-control" name="origen" data-readonly='[{"modo": "*"}]'>
+        </div>
+        <div class="col-md-6">
+          <h5>Creado / Ultima modificación</h5>
+          <div style="display: flex;">
+            <input class="form-control" name="created_by" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="created_user" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="created_at" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+          </div>
+        </div>
+        <div class="col-md-6" data-mostrar='[{"deleted": "1"}]'>
+          <h5>Borrado / Reemplazado</h5>
+          <div style="display: flex;">
+            <input name="deleted" hidden>
+            <input class="form-control" name="deleted_by" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="deleted_user" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="deleted_at" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+          </div>
         </div>
       </div>
     </div>
@@ -699,23 +752,23 @@ input[required], select[required]{
       <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;">
         <div class="col-md-4">
           <h5>Nombres</h5>
-          <input class="form-control" name="nombres" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="nombres" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Apellidos</h5>
-          <input class="form-control" name="apellidos" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="apellidos" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Fecha Nacimiento</h5>
           @component('Components/inputFecha',[
             'attrs' => "name='fecha_nacimiento'",
-            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"},{"modo": "ADJUNTAR"}]\' style="padding: 0 !important;margin: 0 !important;"'
+            'form_group_attrs' => 'data-readonly=\'[{"modo": "VER"}]\' style="padding: 0 !important;margin: 0 !important;"'
           ])
           @endcomponent
         </div>
         <div class="col-md-4">
           <h5>Sexo</h5>
-          <select class="form-control" name="sexo" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="sexo" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['sexo'] as $text => $val)
             <option value="{{$val}}" {{empty($val)? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -723,47 +776,47 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Telefono</h5>
-          <input class="form-control" name="telefono" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="telefono" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Correo</h5>
-          <input class="form-control" name="correo" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="correo" data-readonly='[{"modo": "VER"}]'>
         </div>
       </div>
       <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;">
         <div class="col-md-4">
           <h5>Provincia</h5>
-          <input class="form-control" name="nombre_provincia" data-autocomplete-provincia data-js-change-set-autocomplete='[name="nombre_localidad"]' data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="nombre_provincia" data-autocomplete-provincia data-js-change-set-autocomplete='[name="nombre_localidad"]' data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Localidad</h5>
-          <input class="form-control" name="nombre_localidad" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="nombre_localidad" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Cod. Postal</h5>
-          <input class="form-control" name="codigo_postal" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="codigo_postal" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Domicilio</h5>
-          <input class="form-control" name="domicilio" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="domicilio" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>N° Dom</h5>
-          <input class="form-control" name="nro_domicilio" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="nro_domicilio" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Piso</h5>
-          <input class="form-control" name="piso" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="piso" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Departamento</h5>
-          <input class="form-control" name="dpto" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input class="form-control" name="dpto" data-readonly='[{"modo": "VER"}]'>
         </div>
       </div>
       <div class="col-md-12" style="border-top: 1px solid lightgray;margin-top: 1em;">
         <div class="col-md-4">
           <h5>Ocupacion</h5>
-          <select class="form-control" name="ocupacion" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="ocupacion" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['ocupacion'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -771,7 +824,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Estado Civil</h5>
-          <select class="form-control" name="estado_civil" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="estado_civil" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['estado_civil'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -779,7 +832,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Capacitacion</h5>
-          <select class="form-control" name="capacitacion" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="capacitacion" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['capacitacion'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -800,7 +853,7 @@ input[required], select[required]{
         <div class="col-md-4">
           <h5>{{$text}} </h5>
           <div display: flex;>
-            <input class="form-control" name="{{$val}}" type="file" accept=".pdf, image/jpeg, image/png, image/webp" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+            <input class="form-control" name="{{$val}}" type="file" accept=".pdf, image/jpeg, image/png, image/webp" data-readonly='[{"modo": "VER"}]'>
             <a href="/autoexclusion/importacion" target="_blank" data-file-external-link="{{$val}}">FILENAME.EXT</a>
             <a href="TOFILL" target="_blank" data-file-internal-link="{{$val}}">FILENAME.EXT</a>
             <button class="btn btn-link" type="button" title="BORRAR" data-js-click-file-clear="{{$val}}"><i class="fa fa-fw fa-times" style="color: red !important;"></i></button>
@@ -815,44 +868,44 @@ input[required], select[required]{
     <div class="pestaña" data-contacto data-mostrar='[{"resolucion": "983"}]'>
       <div class="col-md-4">
         <h5>Vinculo</h5>
-        <input class="form-control" name="contacto_vinculo" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_vinculo" data-readonly='[{"modo": "VER"}]'>
       </div>
       <div class="col-md-4">
         <h5>Nombre y Apellido</h5>
-        <input class="form-control" name="contacto_nombre_apellido" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_nombre_apellido" data-readonly='[{"modo": "VER"}]'>
       </div>
       <div class="col-md-4">
         <h5>Provincia</h5>
-        <input class="form-control" name="contacto_nombre_provincia" data-autocomplete-provincia data-js-change-set-autocomplete='[name="contacto_nombre_localidad"]' data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_nombre_provincia" data-autocomplete-provincia data-js-change-set-autocomplete='[name="contacto_nombre_localidad"]' data-readonly='[{"modo": "VER"}]'>
       </div>
       <div class="col-md-4">
         <h5>Localidad</h5>
-        <input class="form-control" name="contacto_nombre_localidad" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_nombre_localidad" data-readonly='[{"modo": "VER"}]'>
       </div>
       <div class="col-md-4">
         <h5>Domicilio</h5>
-        <input class="form-control" name="contacto_domicilio" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_domicilio" data-readonly='[{"modo": "VER"}]'>
       </div>
       <div class="col-md-4">
         <h5>Telefono</h5>
-        <input class="form-control" name="contacto_telefono" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+        <input class="form-control" name="contacto_telefono" data-readonly='[{"modo": "VER"}]'>
       </div>
     </div>
     <div class="pestaña" data-encuesta data-mostrar='[{"resolucion": "983"}]'>
       <div class="col-md-12">
         <div class="col-md-4">
           <h5>Encuesta</h5>
-          <select class="form-control" name="encuesta" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" data-js-change-cambia-modal name="encuesta" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta'] as $text => $val)
             <option value="{{$val}}" {!! $val? '' : 'default selected' !!}>{{$text}}</option>
             @endforeach
           </select>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" data-mostrar='[{"encuesta": "1"}]'>
         <div class="col-md-4">
           <h5>Frecuencia de Asistencia</h5>
-          <select class="form-control" name="encuesta_frecuencia_asistencia" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_frecuencia_asistencia" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['frecuencia_asistencia'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -860,17 +913,17 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Veces</h5>
-          <input name="encuesta_veces" type="number" class="form-control" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input name="encuesta_veces" type="number" class="form-control" data-readonly='[{"modo": "VER"}]'>
         </div>
         <div class="col-md-4">
           <h5>Tiempo Jugado (HS)</h5>
-          <input name="encuesta_tiempo_jugado" type="number" class="form-control" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'>
+          <input name="encuesta_tiempo_jugado" type="number" class="form-control" data-readonly='[{"modo": "VER"}]'>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" data-mostrar='[{"encuesta": "1"}]'>
         <div class="col-md-4">
           <h5>Juego Preferido</h5>
-          <select class="form-control" name="encuesta_juego_preferido" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_juego_preferido" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['juego_preferido'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -878,7 +931,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Club Jugadores</h5>
-          <select class="form-control" name="encuesta_club_jugadores" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_club_jugadores" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_club_jugadores'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -886,17 +939,17 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Conoce Plataformas</h5>
-          <select class="form-control" name="encuesta_conoce_plataformas" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_conoce_plataformas" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_conoce_plataformas'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
           </select>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" data-mostrar='[{"encuesta": "1"}]'>
         <div class="col-md-4">
           <h5>Utiliza Plataformas</h5>
-          <select class="form-control" name="encuesta_utiliza_plataformas" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_utiliza_plataformas" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_utiliza_plataformas'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -904,7 +957,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Por problemas de autocontrol</h5>
-          <select class="form-control" name="encuesta_autocontrol_juego" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_autocontrol_juego" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_autocontrol_juego'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
@@ -912,41 +965,40 @@ input[required], select[required]{
         </div>
         <div class="col-md-4">
           <h5>Conoce sobre Juego Responsable</h5>
-          <select class="form-control" name="encuesta_juego_responsable" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_juego_responsable" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_juego_responsable'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
           </select>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" data-mostrar='[{"encuesta": "1"}]'>
         <div class="col-md-4">
           <h5>Recibir mas información</h5>
-          <select class="form-control" name="encuesta_recibir_informacion" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_recibir_informacion" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_recibir_informacion'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
           </select>
         </div>
-        <div class="col-md-4">
+        <div class="col-md-4" data-mostrar='[{"encuesta": "1"}]'>
           <h5>¿Como asiste?</h5>
-          <select class="form-control" name="encuesta_como_asiste" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]' style="text-align: center;">
+          <select class="form-control" name="encuesta_como_asiste" data-readonly='[{"modo": "VER"}]' style="text-align: center;">
             @foreach($catalog['encuesta_como_asiste'] as $text => $val)
             <option value="{{$val}}" {{($val=='NC' || $val == 'No Contesta')? 'default selected' : ''}}>{{$text}}</option>
             @endforeach
           </select>
         </div>
       </div>
-      <div class="col-md-12">
+      <div class="col-md-12" data-mostrar='[{"encuesta": "1"}]'>
         <h5>Observación</h5>
-        <textarea class="form-control" name="encuesta_observacion" style="width: 100%;margin: 0;resize: vertical;" data-readonly='[{"modo": "VER"},{"modo": "ADJUNTAR"}]'></textarea>
+        <textarea class="form-control" name="encuesta_observacion" style="width: 100%;margin: 0;resize: vertical;" data-readonly='[{"modo": "VER"}]'></textarea>
       </div>
     </div>
   </form>
   @endslot
   @slot('pie')
   @if($puede_agregar || $puede_modificar)
-  <button class="btn btn-successAceptar" type="button" data-js-click-enviar="/autoexclusion/adjuntar" data-mostrar='[{"modo": "ADJUNTAR"}]'>ADJUNTAR</button>
   <button class="btn btn-successAceptar" type="button" data-js-click-enviar="/autoexclusion/guardar" data-mostrar='[{"modo": "NUEVO"},{"modo": "EDITAR"}]'>GUARDAR</button>
   @endif
   @endslot
@@ -1085,54 +1137,51 @@ input[required], select[required]{
 @endif
 
 @if($puede_agregar)
+@component('Components/modal',[
+  'clases_modal' => 'modalImportarMasivo',
+  'attrs_modal' => 'data-js-modal-carga-masiva',
+  'estilo_cabecera' => 'background-color: #00695c;',
+  'grande' => 40,
+])
+  @slot('titulo')
+  CARGA MASIVA
+  @endslot
+  @slot('cuerpo')
+  <form class="row" data-seleccion-archivo-form>
+    <div class="col-md-12">
+      <h5>CASINO / PLATAFORMA</h5>
+      <select name="origen" class="form-control">
+        @foreach($catalog['origen'] as $text => $val)
+        @if($val === '')
+        <option value="{{$val}}">- SELECCIONE -</option>
+        @else
+        <option value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
+        @endif
+        @endforeach
+      </select>
+    </div>
+    <div class="col-md-12">
+      <h5>ARCHIVO</h5>
+      <div class="input-group">
+        <input name="filename" type="text" class="form-control" placeholder="Seleccione un archivo..." readonly data-js-click-trigger-click='[name="file"]'>
+        <span class="input-group-btn">
+          <label class="btn btn-info fileinput-button" style="background-color: #007bff; border-color: #007bff; color: white;">
+            <span>Examinar</span>
+            <input name="file" type="file" name="archivoImportacion" style="display: none;" data-js-change-set-filename='[name="filename"]' accept=".csv, .xlsx, .xls">
+          </label>
+        </span>
+      </div>
+    </div>
+  </form>
+  @endslot
+@endcomponent
+
 <!-- MODAL IMPORTAR MASIVO -->
 <div class="modal fade" id="modalImportarMasivo" tabindex="-1" role="dialog" aria-labelledby="myModalLabel" aria-hidden="true" data-backdrop="static" data-keyboard="false">
   <div class="modal-dialog">
     <div class="modal-content">
-      <div class="modal-header" style="font-family: Roboto-Black; background-color: #00695c; color: #fff">
-        <button type="button" class="close" data-dismiss="modal"><i class="fa fa-times"></i></button>
-        <button id="btn-minimizar-importar" type="button" class="close" data-toggle="collapse" data-minimizar="true" data-target="#colapsadoImportar" style="position:relative; right:20px; top:5px"><i class="fa fa-minus"></i></button>
-        <h3 class="modal-title" id="myModalLabel">| CARGA MASIVA</h3>
-      </div>
       <div id="colapsadoImportar" class="collapse in">
         <div class="modal-body modal-Cuerpo">
-            <div class="row">
-                <div class="col-md-12">
-                    <h5>CASINO / PLATAFORMA</h5>
-                    <select id="selectCasinoImportacion" class="form-control">
-                        <option value="">- Seleccione -</option>
-                           <?php
-                            $cas_creacion = $usuario->es_superusuario? $casinos : $usuario->casinos;
-                            $plats_creacion = $usuario->tienePermiso('aym_ae_plataformas')? $plataformas : [];
-                          ?>
-                          @foreach($cas_creacion as $casino)
-                          <option value="{{$casino->id_casino}}">{{$casino->nombre}}</option>
-                          @endforeach
-                          @foreach ($plats_creacion as $p)
-                          <option value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
-                          @endforeach
-                          @foreach ($plats_deportivas_alta as $p)
-                          <option value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
-                          @endforeach
-                    </select>
-                </div>
-            </div>
-            <br>
-            <div class="row">
-                <div class="col-md-12">
-                    <h5>ARCHIVO (CSV / EXCEL)</h5>
-                    <div class="input-group">
-                        <input id="archivoImportacionText" type="text" class="form-control" placeholder="Seleccione un archivo..." readonly onclick="$('#archivoImportacion').click();">
-                        <span class="input-group-btn">
-                            <label class="btn btn-info fileinput-button" style="background-color: #007bff; border-color: #007bff; color: white;">
-                                <span>Examinar</span>
-                                <input id="archivoImportacion" type="file" name="archivoImportacion" style="display: none;" onchange="$('#archivoImportacionText').val($(this).val().replace(/C:\\fakepath\\/i, ''))" accept=".csv, .xlsx, .xls">
-                            </label>
-                        </span>
-                    </div>
-                </div>
-            </div>
-            <br>
             <div id="mensajeExitoImportacion" hidden>
                 <div style="max-height: 400px; overflow-y: auto;">
                     <p style="font-weight: bold; font-size: 16px;">Importación finalizada.</p>
@@ -1240,28 +1289,18 @@ var noScreenshot=true;
 var autoBlur=true;
 var noSelect=false;
 
-<?php 
-  $nombres_casinos_usuario = null;
-  $nombres_plataformas_usuario = null;
-  if($usuario->es_superusuario){
-    $nombres_casinos_usuario = array_keys($catalog['origen']);
-    $nombres_plataformas_usuario = $nombres_casinos_usuario;
-  }
-  else{
-    $nombres_casinos_usuario = $casinos_usuario->pluck('nombre')->toArray();
-    $nombres_plataformas_usuario = $plataformas_usuario->pluck('nombre')->toArray();
-  }
-  $casinos_fisicos = $casinos->pluck('nombre')->toArray();
-?>
-
-const CASINOS_USUARIO_FISICOS = {!! json_encode($casinos_usuario->pluck('nombre')->toArray()) !!};
 const NOMBRE_NUEVA_RESOLUCION = "{!! env('NOMBRE_NUEVA_RESOLUCION','494') !!}";
 const IDENTITY = "{!! $identity !!}";
 const FECHA_API = "{!! $catalog['time']['FECHA'] !!}";
-const CASINOS_USUARIO = {!! json_encode($nombres_casinos_usuario) !!};
-const PLATAFORMAS_USUARIO = {!! json_encode($nombres_plataformas_usuario) !!};
+const CASINOS = {!! json_encode($casinos) !!};
+const PLATAFORMAS = {!! json_encode($plataformas) !!};
+const PLATAFORMAS_DEPORTIVAS = {!! json_encode($plataformas_deportivas) !!};
+const CASINOS_USUARIO = {!! json_encode($casinos_usuario) !!};
+const PLATAFORMAS_USUARIO = {!! json_encode($plataformas_usuario) !!};
+const PLATAFORMAS_DEPORTIVAS_USUARIO = {!! json_encode($plataformas_deportivas_usuario) !!};
 const IMPORTACIONES = {!! json_encode($catalog['importaciones'] ?? ((object)[])) !!};
-const ESTADOS ={!! json_encode(array_keys($catalog['nombre_estado'] ?? [])) !!};
+const ESTADOS = {!! json_encode(array_keys($catalog['nombre_estado'] ?? [])) !!};
+const USER = "{!! $usuario->user_name !!}";
 </script>
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 
