@@ -1233,7 +1233,9 @@ class NotasUnificadasController extends Controller
 
         $tipos_evento = NotaTipoEvento::activosPorRama();
 
-        $estados = NotaEstado::activos();
+        // Todos los estados (también deshabilitados) para el filtro; en la vista
+        // solo los activos se pueden asignar.
+        $estados = NotaEstado::todos();
 
         // Tipos de evento separados para el modal de mails
         $tiposEventoMkt = DB::table('nota_tipos_evento')->where('activo', 1)->where('tipo_tarea', 'MKT')->orderBy('descripcion')->get();

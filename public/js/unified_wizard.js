@@ -1924,6 +1924,8 @@ $(document).ready(function () {
         if (!window.PUEDE_APROBAR_NOTA) {
             permitidos = permitidos.filter(function (e) { return e !== window.ESTADO_APROBADO_NOTA; });
         }
+        // Estados deshabilitados: se pueden filtrar pero no asignar.
+        permitidos = permitidos.filter(estadoHabilitado);
 
         span.addClass('editing');
 
@@ -3601,6 +3603,10 @@ $(document).ready(function () {
         (window.OPCIONES_ESTADO || []).forEach(function (e) { if (e.descripcion === estado) color = e.color; });
         return cssPorColorEstado(color);
     }
+    // Estado habilitado (nota_estados.activo = 1): solo esos se pueden asignar a una nota
+    function estadoHabilitado(estado) {
+        return (window.OPCIONES_ESTADO || []).some(function (e) { return e.descripcion === estado && e.activo; });
+    }
     // Compat: mantiene nombre viejo para no romper nada
     function getEstadoClass(estado) {
         return 'default';
@@ -4556,6 +4562,8 @@ $(document).ready(function () {
                 if (!window.PUEDE_APROBAR_NOTA) {
                     permitidos = permitidos.filter(function (e) { return e !== window.ESTADO_APROBADO_NOTA; });
                 }
+                // Estados deshabilitados: se pueden filtrar pero no asignar.
+                permitidos = permitidos.filter(estadoHabilitado);
                 inputHtml = '<select class="form-control edit-input" data-field="' + field + '" style="font-size: 13px;">';
                 allOpciones.forEach(function(e) {
                     var enabled = (permitidos.indexOf(e.descripcion) !== -1) || (e.descripcion === estadoActual);

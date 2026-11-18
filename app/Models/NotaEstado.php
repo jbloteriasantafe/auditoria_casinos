@@ -38,6 +38,23 @@ class NotaEstado extends Model
     }
 
     /**
+     * Todos los estados (habilitados o no) ordenados. Para filtros de búsqueda:
+     * puede haber notas en un estado que ya no se puede asignar.
+     */
+    public static function todos()
+    {
+        return static::orderBy('orden')->get();
+    }
+
+    /**
+     * Un estado deshabilitado (activo = 0) se puede buscar pero no asignar.
+     */
+    public static function estaHabilitado($descripcion)
+    {
+        return static::where('descripcion', $descripcion)->where('activo', 1)->exists();
+    }
+
+    /**
      * Clase CSS por descripción de estado
      */
     public static function colorPorDescripcion($descripcion)
@@ -163,6 +180,8 @@ class NotaEstado extends Model
      */
     public static function transicionPermitida($estadoActual, $nuevoEstado, $nivel)
     {
+        if (!self::estaHabilitado($nuevoEstado)) return false;
+
         if ($nivel === 'admin') return true;
 
         if ($nivel === 'funcionario1') {

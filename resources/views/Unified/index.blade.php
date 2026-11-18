@@ -1995,7 +1995,7 @@
         };
         var OPCIONES_ESTADO = [
             @foreach($estados as $est)
-                { descripcion: '{{ $est->descripcion }}', color: '{{ $est->color }}' },
+                { descripcion: '{{ $est->descripcion }}', color: '{{ $est->color }}', activo: {{ $est->activo ? 'true' : 'false' }} },
             @endforeach
             ];
         var TRANSICIONES_ESTADO = {
@@ -2424,7 +2424,7 @@
                                         <label style="font-size:11px;">Estado Origen</label>
                                         <select class="form-control" id="selTransOrigen">
                                             <option value="0">AL CREAR</option>
-                                            @foreach($estados as $e)
+                                            @foreach($estados->where('activo', 1) as $e)
                                                 <option value="{{ $e->id }}">{{ $e->descripcion }}</option>
                                             @endforeach
                                         </select>
@@ -2432,7 +2432,7 @@
                                     <div class="col-md-4">
                                         <label style="font-size:11px;" id="lblTransDestino">Estado Destino</label>
                                         <select class="form-control" id="selTransDestino">
-                                            @foreach($estados as $e)
+                                            @foreach($estados->where('activo', 1) as $e)
                                                 <option value="{{ $e->id }}">{{ $e->descripcion }}</option>
                                             @endforeach
                                         </select>
