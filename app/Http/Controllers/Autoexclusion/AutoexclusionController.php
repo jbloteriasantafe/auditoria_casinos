@@ -1346,6 +1346,9 @@ class AutoexclusionController extends Controller
                 // Remove BOM if present (EF BB BF)
                 $h = preg_replace('/^\xEF\xBB\xBF/', '', $h);
                 $h = $F_UTF8($h);
+                // Con BOM delante, fgetcsv no reconoce la comilla de apertura del primer campo
+                // y lo devuelve con las comillas literales ('"fecha_ae"'): se las sacamos acá.
+                $h = trim(trim($h), '"');
                 return mb_strtolower(trim($h), 'UTF-8');
             }, $header);
             
