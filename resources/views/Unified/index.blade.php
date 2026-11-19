@@ -1995,9 +1995,11 @@
         };
         var OPCIONES_ESTADO = [
             @foreach($estados as $est)
-                { descripcion: '{{ $est->descripcion }}', color: '{{ $est->color }}', activo: {{ $est->activo ? 'true' : 'false' }} },
+                { descripcion: '{{ $est->descripcion }}', color: '{{ $est->color }}' },
             @endforeach
             ];
+        // Colores de TODOS los estados (también deshabilitados) para pintar el badge de notas que quedaron en uno.
+        var COLORES_ESTADO = {!! json_encode(\App\Models\NotaEstado::pluck('color', 'descripcion')) !!};
         var TRANSICIONES_ESTADO = {
             funcionario1: {
                 @foreach(\App\Models\NotaEstado::transicionesFuncionario1() as $desde => $destinos)
@@ -2424,7 +2426,7 @@
                                         <label style="font-size:11px;">Estado Origen</label>
                                         <select class="form-control" id="selTransOrigen">
                                             <option value="0">AL CREAR</option>
-                                            @foreach($estados->where('activo', 1) as $e)
+                                            @foreach($estados as $e)
                                                 <option value="{{ $e->id }}">{{ $e->descripcion }}</option>
                                             @endforeach
                                         </select>
@@ -2432,7 +2434,7 @@
                                     <div class="col-md-4">
                                         <label style="font-size:11px;" id="lblTransDestino">Estado Destino</label>
                                         <select class="form-control" id="selTransDestino">
-                                            @foreach($estados->where('activo', 1) as $e)
+                                            @foreach($estados as $e)
                                                 <option value="{{ $e->id }}">{{ $e->descripcion }}</option>
                                             @endforeach
                                         </select>

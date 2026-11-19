@@ -38,16 +38,7 @@ class NotaEstado extends Model
     }
 
     /**
-     * Todos los estados (habilitados o no) ordenados. Para filtros de búsqueda:
-     * puede haber notas en un estado que ya no se puede asignar.
-     */
-    public static function todos()
-    {
-        return static::orderBy('orden')->get();
-    }
-
-    /**
-     * Un estado deshabilitado (activo = 0) se puede buscar pero no asignar.
+     * Un estado deshabilitado (activo = 0) no se puede asignar a ninguna nota.
      */
     public static function estaHabilitado($descripcion)
     {

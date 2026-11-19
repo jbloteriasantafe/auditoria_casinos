@@ -1924,19 +1924,21 @@ $(document).ready(function () {
         if (!window.PUEDE_APROBAR_NOTA) {
             permitidos = permitidos.filter(function (e) { return e !== window.ESTADO_APROBADO_NOTA; });
         }
-        // Estados deshabilitados: se pueden filtrar pero no asignar.
-        permitidos = permitidos.filter(estadoHabilitado);
 
         span.addClass('editing');
 
         let wrapper = $('<span class="estado-edit-wrap" style="white-space:nowrap;"></span>');
         let select = $('<select class="form-control input-sm" style="width:auto; display:inline-block; padding: 2px; font-size: 11px;"></select>');
+        // Si la nota quedó en un estado deshabilitado, ese estado no se ofrece: arranca sin selección.
+        if (allEstados.indexOf(current) === -1) {
+            select.append('<option value="" disabled>-- Seleccione --</option>');
+        }
         // Mostrar todos los estados: los permitidos habilitados, los demás deshabilitados y grises
         allEstados.forEach(function(op) {
             var enabled = (permitidos.indexOf(op) !== -1) || (op === current);
             select.append('<option value="' + op + '"' + (!enabled ? ' disabled style="color:#ccc;"' : '') + '>' + op + '</option>');
         });
-        select.val(current);
+        select.val(allEstados.indexOf(current) === -1 ? '' : current);
         let btnConfirm = $('<button class="btn btn-success btn-xs" style="margin-left:3px;" title="Confirmar"><i class="fa fa-check"></i></button>');
         let btnCancel = $('<button class="btn btn-danger btn-xs" style="margin-left:2px;" title="Cancelar"><i class="fa fa-times"></i></button>');
         wrapper.append(select).append(btnConfirm).append(btnCancel);
@@ -1951,6 +1953,7 @@ $(document).ready(function () {
         btnConfirm.on('click', function (ev) {
             ev.stopPropagation();
             let newVal = select.val();
+            if (!newVal) { restoreBadge(current); return; }
             restoreBadge(newVal);
             if (newVal !== current) {
                 $.post('/notas-unificadas/quick-update', {
@@ -3600,12 +3603,8 @@ $(document).ready(function () {
     function getEstadoStyle(estado) {
         if (!estado) return 'background:#5bc0de;color:#fff;';
         var color = 'default';
-        (window.OPCIONES_ESTADO || []).forEach(function (e) { if (e.descripcion === estado) color = e.color; });
+        if (window.COLORES_ESTADO && window.COLORES_ESTADO[estado]) color = window.COLORES_ESTADO[estado];
         return cssPorColorEstado(color);
-    }
-    // Estado habilitado (nota_estados.activo = 1): solo esos se pueden asignar a una nota
-    function estadoHabilitado(estado) {
-        return (window.OPCIONES_ESTADO || []).some(function (e) { return e.descripcion === estado && e.activo; });
     }
     // Compat: mantiene nombre viejo para no romper nada
     function getEstadoClass(estado) {
@@ -4562,9 +4561,11 @@ $(document).ready(function () {
                 if (!window.PUEDE_APROBAR_NOTA) {
                     permitidos = permitidos.filter(function (e) { return e !== window.ESTADO_APROBADO_NOTA; });
                 }
-                // Estados deshabilitados: se pueden filtrar pero no asignar.
-                permitidos = permitidos.filter(estadoHabilitado);
                 inputHtml = '<select class="form-control edit-input" data-field="' + field + '" style="font-size: 13px;">';
+                // Estado actual deshabilitado: no se ofrece; vacío = no cambiar el estado.
+                if (!allOpciones.some(function(e) { return e.descripcion === estadoActual; })) {
+                    inputHtml += '<option value="" selected>-- Seleccione --</option>';
+                }
                 allOpciones.forEach(function(e) {
                     var enabled = (permitidos.indexOf(e.descripcion) !== -1) || (e.descripcion === estadoActual);
                     inputHtml += '<option value="' + e.descripcion + '"' + (e.descripcion === estadoActual ? ' selected' : '') + (!enabled ? ' disabled style="color:#ccc;"' : '') + '>' + e.descripcion + '</option>';
