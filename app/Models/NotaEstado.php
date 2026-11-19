@@ -21,7 +21,9 @@ class NotaEstado extends Model
     const VISTO_CON_OBSERVACIONES = 'VISTO CON OBSERVACIONES';
     const OBS_COMUNICADO          = 'OBS/COMUNICADO';
     const OBS_CORREGIDA           = 'OBS/CORREGIDA';
-    const APROBADO_FUNCIONARIO    = 'APROBADO POR FUNCIONARIO';
+    const APROBADO_FUNCIONARIO    = 'APROBADO POR FUNCIONARIO'; // reemplazado por VISADO LEGAL / PUBLICIDAD APROBADA
+    const VISADO_LEGAL            = 'VISADO LEGAL';
+    const PUBLICIDAD_APROBADA     = 'PUBLICIDAD APROBADA';
     const APROBADO_NOTA           = 'APROBADO - NOTA/DISPOSICION';
     const VENCIDO                 = 'VENCIDO';
     const CON_INFORME             = 'CON INFORME';
@@ -94,9 +96,9 @@ class NotaEstado extends Model
     public static function transicionesFuncionario1()
     {
         return self::conDesdeCargaInicial([
-            self::CONTROL_INICIADO => [self::APROBADO_FUNCIONARIO, self::VISTO_CON_OBSERVACIONES],
-            self::OBS_CORREGIDA    => [self::APROBADO_FUNCIONARIO, self::VISTO_CON_OBSERVACIONES],
-            self::VISTO_CON_OBSERVACIONES => [self::APROBADO_FUNCIONARIO],
+            self::CONTROL_INICIADO => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA, self::VISTO_CON_OBSERVACIONES],
+            self::OBS_CORREGIDA    => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA, self::VISTO_CON_OBSERVACIONES],
+            self::VISTO_CON_OBSERVACIONES => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA],
         ]);
     }
 
@@ -106,10 +108,10 @@ class NotaEstado extends Model
     public static function transicionesFuncionario2()
     {
         return self::conDesdeCargaInicial([
-            self::CONTROL_INICIADO     => [self::APROBADO_FUNCIONARIO, self::VISTO_CON_OBSERVACIONES],
-            self::OBS_CORREGIDA        => [self::APROBADO_FUNCIONARIO, self::VISTO_CON_OBSERVACIONES],
-            self::CON_INFORME_NEGATIVO => [self::APROBADO_FUNCIONARIO, self::VISTO_CON_OBSERVACIONES],
-            self::VISTO_CON_OBSERVACIONES => [self::APROBADO_FUNCIONARIO],
+            self::CONTROL_INICIADO     => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA, self::VISTO_CON_OBSERVACIONES],
+            self::OBS_CORREGIDA        => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA, self::VISTO_CON_OBSERVACIONES],
+            self::CON_INFORME_NEGATIVO => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA, self::VISTO_CON_OBSERVACIONES],
+            self::VISTO_CON_OBSERVACIONES => [self::VISADO_LEGAL, self::PUBLICIDAD_APROBADA],
         ]);
     }
 

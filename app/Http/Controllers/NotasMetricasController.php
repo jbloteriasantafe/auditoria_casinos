@@ -19,7 +19,7 @@ class NotasMetricasController extends Controller
     const DIAS_TRABADA = 7;
     // Estados finales: una nota en alguno de estos NO cuenta como trabada (se comparan sin tildes)
     const ESTADOS_FINALES = [
-        'APROBADO - NOTA/DISPOSICION', 'APROBADO POR FUNCIONARIO', 'CON INFORME', 'CON INFORME NEGATIVO',
+        'APROBADO - NOTA/DISPOSICION', 'APROBADO POR FUNCIONARIO', 'VISADO LEGAL', 'PUBLICIDAD APROBADA', 'CON INFORME', 'CON INFORME NEGATIVO',
         'RECHAZADO', 'VISTO POR AUDITORIA', 'TOMADO CONOCIMIENTO', 'NO AUTORIZADO', 'FUERA DE TERMINO', 'VENCIDO',
     ];
     const ESTADO_APROBADO = 'APROBADO - NOTA/DISPOSICION';
