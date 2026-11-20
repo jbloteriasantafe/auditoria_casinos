@@ -225,9 +225,11 @@ input[required], select[required]{
       <h5>Correo</h5>
       <input name="email" class="form-control" value=""/>
     </div>
+  </div>
+  <div class="row">
     <div class="col-md-2">
       <h5>Estado</h5>
-      <select name="estado" class="form-control selectEstado">
+      <select name="estado" class="form-control">
         @foreach($catalog['estado'] as $text => $val)
         <option  {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
         @endforeach
@@ -235,8 +237,32 @@ input[required], select[required]{
     </div>
     <div class="col-md-2">
       <h5>Origen</h5>
-      <select name="origen" id="buscadorOrigen" class="form-control selectCasinos" data-js-setear-plataforma="#selectEscondidoPlataforma">
-        @foreach($catalog['origen'] as $text => $val)
+      <select name="origen" class="form-control">
+        @foreach($origen as $text => $val)
+        <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
+        @endforeach
+      </select>
+    </div>
+    <div class="col-md-2">
+      <h5>Tipo Origen</h5>
+      <select name="tipo_origen" class="form-control">
+        @foreach($tipo_origen as $text => $val)
+        <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
+        @endforeach
+      </select>
+    </div>
+    <div class="col-md-2">
+      <h5>Administración</h5>
+      <select name="administracion" class="form-control">
+        @foreach($administracion as $text => $val)
+        <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
+        @endforeach
+      </select>
+    </div>
+    <div class="col-md-2">
+      <h5>Operador</h5>
+      <select class="form-control" name="operador"  data-readonly='[{"modo": "VER"}]'>
+        @foreach(($catalog['operador'] ?? []) as $text => $val)
         <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
         @endforeach
       </select>
@@ -307,6 +333,9 @@ input[required], select[required]{
   <tr>
     <th data-js-sortable="id_autoexclusion">AE</th>
     <th data-js-sortable="origen">ORIGEN</th>
+    <th data-js-sortable="tipo_origen">TIPO</th>
+    <th data-js-sortable="administracion" title="ADMINISTRACIÓN">ADM.</th>
+    <th data-js-sortable="operador" title="OPERADOR">OP.</th>
     <th data-js-sortable="nro_dni">DNI</th>
     <th data-js-sortable="apellidos">APELLIDOS</th>
     <th data-js-sortable="nombres">NOMBRES</th>
@@ -327,6 +356,9 @@ input[required], select[required]{
   <tr class="filaBusqueda">
     <td class="id_autoexclusion"></td>
     <td class="origen"></td>
+    <td class="tipo_origen"></td>
+    <td class="administracion"></td>
+    <td class="operador"></td>
     <td class="nro_dni"></td>
     <td class="apellidos"></td>
     <td class="nombres"></td>
@@ -361,7 +393,7 @@ input[required], select[required]{
       @endif
 
       @if($puede_subir_archivos)
-      <a data-visible='{"deleted": 0}' data-origen-exclusivo data-js-click-mostrar-popover-adjuntar class="btn btn-info info" role="button" value="" title="SUBIR ARCHIVOS" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
+      <a data-visible='{"deleted": 0}' {{@$usuario->es_superusuario? '' : 'data-origen-exclusivo'}} data-js-click-mostrar-popover-adjuntar class="btn btn-info info" role="button" value="" title="SUBIR ARCHIVOS" tabindex="0" data-toggle="popover" data-html="true" data-trigger="focus" data-placement="left" data-content="">
         <i class="fa fa-fw fa-folder-open"></i>
       </a>
       @endif
@@ -604,7 +636,7 @@ input[required], select[required]{
           })->values()->toArray()
         );
         ?>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <h5>DNI</h5>
           @if($usuario->es_superusuario)
           <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"}]'>
@@ -612,7 +644,7 @@ input[required], select[required]{
           <input data-js-change-aproximar-fecha_nacimiento class="form-control" name="nro_dni" data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"},{"modo": "EDITAR"}]'>
           @endif
         </div>
-        <div class="col-md-4">
+        <div class="col-md-3">
           <h5>Fecha</h5>
           @component('Components/inputFecha',[
             'attrs' => "name='estado_fecha' data-js-change-calcular-fechas='autoexclusion/calcularFechas'",
@@ -620,12 +652,38 @@ input[required], select[required]{
           ])
           @endcomponent
         </div>
-        <div class="col-md-4">
+      </div>
+      <div class="col-md-12">
+        <div class="col-md-3">
           <h5>Origen</h5>
           <select class="form-control" name="origen"  data-readonly='[{"modo": "*"}]'>
             @foreach($catalog['origen'] as $text => $val)
             @continue($val === "")
             <option value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-3">
+          <h5>Tipo Origen</h5>
+          <select class="form-control" name="tipo_origen"  data-readonly='[{"modo": "VER"}]'>
+            @foreach($tipo_origen as $text => $val)
+            <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-3">
+          <h5>Administracion</h5>
+          <select class="form-control" name="administracion"  data-readonly='[{"modo": "VER"}]'>
+            @foreach($administracion as $text => $val)
+            <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$text}}</option>
+            @endforeach
+          </select>
+        </div>
+        <div class="col-md-3">
+          <h5>Operador</h5>
+          <select class="form-control" name="operador"  data-readonly='[{"modo": "VER"}]'>
+            @foreach(($catalog['operador'] ?? []) as $text => $val)
+            <option {{$loop->first? 'selected' : ''}} value="{{$val}}">{{$frontend_origen_map[$text] ?? $text}}</option>
             @endforeach
           </select>
         </div>
@@ -725,14 +783,10 @@ input[required], select[required]{
         <div class="col-md-12">
           <h5>Auditoria</h5>
         </div>
-        <div class="col-md-4">
-          <h5>Origen</h5>
-          <input class="form-control" name="origen" data-readonly='[{"modo": "*"}]'>
-        </div>
         <div class="col-md-6">
           <h5>Creado / Ultima modificación</h5>
           <div style="display: flex;">
-            <input class="form-control" name="created_by" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="created_origen" data-readonly='[{"modo": "*"}]' style="flex: 1;">
             <input class="form-control" name="created_user" data-readonly='[{"modo": "*"}]' style="flex: 1;">
             <input class="form-control" name="created_at" data-readonly='[{"modo": "*"}]' style="flex: 1;">
           </div>
@@ -741,7 +795,7 @@ input[required], select[required]{
           <h5>Borrado / Reemplazado</h5>
           <div style="display: flex;">
             <input name="deleted" hidden>
-            <input class="form-control" name="deleted_by" data-readonly='[{"modo": "*"}]' style="flex: 1;">
+            <input class="form-control" name="deleted_origen" data-readonly='[{"modo": "*"}]' style="flex: 1;">
             <input class="form-control" name="deleted_user" data-readonly='[{"modo": "*"}]' style="flex: 1;">
             <input class="form-control" name="deleted_at" data-readonly='[{"modo": "*"}]' style="flex: 1;">
           </div>
@@ -1301,6 +1355,27 @@ const PLATAFORMAS_DEPORTIVAS_USUARIO = {!! json_encode($plataformas_deportivas_u
 const IMPORTACIONES = {!! json_encode($catalog['importaciones'] ?? ((object)[])) !!};
 const ESTADOS = {!! json_encode(array_keys($catalog['nombre_estado'] ?? [])) !!};
 const USER = "{!! $usuario->user_name !!}";
+
+function flipSimpleObject(obj) {
+  const flipped = {};
+  for (const [key, value] of Object.entries(obj)) {
+    flipped[value] = key;
+  }
+  return flipped;
+}
+
+const ORIGENES = {
+  ...flipSimpleObject(CASINOS),
+  ...flipSimpleObject(PLATAFORMAS_DEPORTIVAS),
+  ...flipSimpleObject(PLATAFORMAS)
+};
+
+const ORIGENES_USUARIO = {
+  ...flipSimpleObject(CASINOS_USUARIO),
+  ...flipSimpleObject(PLATAFORMAS_DEPORTIVAS_USUARIO),
+  ...flipSimpleObject(PLATAFORMAS_USUARIO)
+};
+
 </script>
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 

@@ -359,7 +359,7 @@ $(document).ready(function(){
 
         const params_494 = {
           estado_años_adicionales: M.find('[name="estado_años_adicionales"]').val(),
-          estado_alcance_interjurisdiccional: M.find(['[name="estado_alcance_interjurisdiccional"]']).val()
+          estado_alcance_interjurisdiccional: M.find('[name="estado_alcance_interjurisdiccional"]').val()
         };
 
         //Primero se mandan los atributos basicos, se setea lo retornado
@@ -478,14 +478,14 @@ $(document).ready(function(){
             
       const render = function(ae,historial,mantener_historial = false){
         const form = M.find('form');
-        M.find('input[type="file"]').show().each(function(_,fp_dom){
-          const name = $(fp_dom).attr('name');
-          M.find(`[data-js-click-file-clear="${name}"]`).hide();
-          M.find(`[data-file-external-link="${name}"]`).text('').hide();
-          M.find(`[data-file-internal-link="${name}"]`).text('').hide();
-        });
         
         if(ae !== undefined){
+          M.find('input[type="file"]').show().each(function(_,fp_dom){
+            const name = $(fp_dom).attr('name');
+            M.find(`[data-js-click-file-clear="${name}"]`).hide();
+            M.find(`[data-file-external-link="${name}"]`).text('').hide();
+            M.find(`[data-file-internal-link="${name}"]`).text('').hide();
+          });
           fill(M,null,ae ?? {});
         }
 
@@ -498,7 +498,7 @@ $(document).ready(function(){
           (historial ?? []).map(function(h,hidx){
             const o = $('<option>');
             o.val(h.id_autoexcluido);
-            o.text(h.created_by + ' - '+h.created_at);
+            o.text((h.created_user.length? h.created_user : h.created_origen) + ' - '+h.created_at);
             o.data('canon',h);
             return o;
           })
@@ -623,12 +623,13 @@ function generarFilaTabla(molde,ae) {
     }
   }
 
-  fila.find('.origen').text(CASINOS?.[ae.origen] ?? PLATAFORMAS?.[ae.origen] ?? PLATAFORMAS_DEPORTIVAS?.[ae.origen] ?? ae.origen);//reverse map para que aparezca igual que en el <select>
+  fila.find('.origen').text(ORIGENES?.[ae.origen] ?? ae.origen);//reverse map para que aparezca igual que en el <select>
+  fila.find('.operador').text(ORIGENES?.[ae.operador] ?? ae.operador);//reverse map para que aparezca igual que en el <select>
 
   fila.find('button').val(ae.id_autoexclusion);
 
   //@TODO: cambiar para que se envie la unidad administrativa de donde se cargo
-  if(!(ae.origen in CASINOS_USUARIO || ae.origen in PLATAFORMAS_USUARIO || ae.origen in PLATAFORMAS_DEPORTIVAS_USUARIO || IDENTITY == ae.origen)){
+  if(!(ae.origen in ORIGENES_USUARIO || IDENTITY == ae.origen)){
     fila.find('[data-origen-exclusivo]').remove();
   }
   
@@ -668,6 +669,7 @@ function generarFilaTabla(molde,ae) {
       fila.find('[data-js-click-mostrar-popover-adjuntar]').popover({ sanitize: false });
     }
   }
+
   {
     let papel_destruido = ae?.papel_destruido ?? -1;
     if(!(ae.origen in CASINOS)){

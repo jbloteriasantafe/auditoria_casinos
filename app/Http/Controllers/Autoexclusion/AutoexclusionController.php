@@ -13,6 +13,7 @@ use Validator;
 use PDF;
 
 use App\Casino;
+use App\Usuario;
 use App\Plataforma;
 use App\Autoexclusion as AE;
 use Illuminate\Support\Facades\Log;
@@ -47,13 +48,21 @@ class AutoexclusionController extends Controller
     }
 
     private $CMS = null;
+
     public function __construct($actualizar = true){//Actualizar estados antes de cada request
       $this->CMS = app(CmsApiClient::class);
       if($actualizar) $this->actualizarVencidosRenovados();
     }
 
+    private function usuario(){
+      return UsuarioController::getInstancia()->quienSoy()['usuario'];;
+    }
+
     public function index($dni = ''){
-      $catalog = $this->CMS->post('appCatalog', []);
+      $catalog = $this->CMS->post('appCatalog', [
+        'json' => ['user' => $this->usuario()->user_name]
+      ]);
+
       if(!$catalog->successful()){
         Log::warning('API error', ['status' => $catalog->status, 'body' => $catalog->body]);
         return ['API ERROR' => $catalog->status];
@@ -117,12 +126,45 @@ class AutoexclusionController extends Controller
         })->toArray();
       }
 
-      $frontend_origen_map = array_flip(array_merge($casinos,$plataformas,$plataformas_deportivas));
+      $frontend_origen_map = array_flip(array_merge($plataformas_deportivas,$plataformas,$casinos));
+
+      $sort_order = function ($v, $k) use ($plataformas_deportivas, $plataformas, $casinos) {
+        if($v === ''){
+          return 0;
+        }
+        if($v === 'Sistemon'){
+          return 1;
+        }
+        if(in_array($v,$casinos)){
+          return 2;
+        }
+        if(in_array($v,['Timbó'])){
+          return 3;
+        }
+        if(in_array($v,$plataformas)){
+          return 4;
+        }
+        if(in_array($v,$plataformas_deportivas)){
+          return 5;
+        }
+        return 6;
+      };
+
+      $origen = collect($catalog['origen'] ?? [])->sortBy($sort_order)->toArray();
+
+      $tipo_origen = $catalog['tipo_origen'] ?? [];
+
+      $administracion = array_keys($casinos);
+      $administracion = array_combine($administracion,$administracion);
+      $administracion = array_merge($catalog['administracion'] ?? [],$administracion);
 
       return view('Autoexclusion.index', [
         'casinos' => $casinos,
         'plataformas' => $plataformas,
         'plataformas_deportivas' => $plataformas_deportivas,
+        'origen' => $origen,
+        'tipo_origen' => $tipo_origen,
+        'administracion' => $administracion,
         'casinos_usuario' => $casinos_usuario,
         'plataformas_deportivas_usuario' => $plataformas_deportivas_usuario,
         'plataformas_usuario' => $plataformas_usuario,
@@ -161,7 +203,8 @@ class AutoexclusionController extends Controller
     $filtros = $request->all();
     $json = array_merge($filtros,[
       'page' => ($request->page ?? 1),
-      'per_page' => ($request->page_size	?? 10)
+      'per_page' => ($request->page_size	?? 10),
+      'user' => $this->usuario()->user_name
     ]);
     if(isset($request->sort_by)){
       if(isset($request->sort_by['columna'])){
@@ -208,6 +251,7 @@ class AutoexclusionController extends Controller
   public function obtenerConHistorial(Request $request){
     $id_autoexclusion = $request->id_autoexclusion ?? null;
     $json = compact('id_autoexclusion');
+    $json['user'] = $this->usuario()->user_name;
     $r = $this->CMS->post('appObtenerConHistorial',compact('json'));
     if ($r->successful()) {
         return $r->json();
@@ -215,7 +259,7 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response){
-          return response()->json($json_response,422);  
+          return response()->json($this->apiError($json_response),422);  
         }
         return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
     }
@@ -223,6 +267,7 @@ class AutoexclusionController extends Controller
 
   public function calcularFechas(Request $request){
     $json = $request->all();
+    $json['user'] = $this->usuario()->user_name;
     $r = $this->CMS->post('appCalcularFechas',compact('json'));
     if ($r->successful()) {
       $json_response = $r->json();
@@ -234,7 +279,7 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response){
-          return response()->json($json_response,422);  
+          return response()->json($this->apiError($json_response),422);  
         }
         return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
     }
@@ -242,6 +287,7 @@ class AutoexclusionController extends Controller
 
   public function forzarActualizacion(Request $request){
     $json = $request->all();
+    $json['user'] = $this->usuario()->user_name;
     $r = $this->CMS->post('appForzarActualizacion',compact('json'));
     if ($r->successful()) {
       $json_response = $r->json();
@@ -250,7 +296,7 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response){
-          return response()->json($json_response,422);  
+          return response()->json($this->apiError($json_response),422);  
         }
         return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
     }
@@ -265,7 +311,7 @@ class AutoexclusionController extends Controller
     }
 
     $json = compact('id_autoexcluido','tipo_archivo');
-    
+    $json['user'] = $this->usuario()->user_name;
     $r = $this->CMS->post('appImportacionTodas',compact('json'));
     
     $filename = $r->filename();
@@ -342,7 +388,9 @@ class AutoexclusionController extends Controller
 
   public function guardar(Request $request){
      try {
-        $catalog = $this->CMS->post('appCatalog');
+        $catalog = $this->CMS->post('appCatalog',[
+          'json' => ['user' => $this->usuario()->user_name]
+        ]);
         if (! $catalog->successful()) {
             return $this->apiError($catalog);
         }
@@ -351,6 +399,7 @@ class AutoexclusionController extends Controller
         // input() leaves the files out; all() also brings the UploadedFile objects,
         // which json_encode turns into {}
         $json        = $request->input();
+        $json['user'] = $this->usuario()->user_name;
         $attachments = [];
  
         $importaciones = isset($catalog['importaciones']) ? $catalog['importaciones'] : [];
@@ -416,14 +465,15 @@ class AutoexclusionController extends Controller
   
       // First request: the parameters that came (solicitados as a number).
       // Following ones: the cursor.json of the previous page, as is.
-      $params = [];
+      $cursor_array = [];
       foreach (['tipo', 'desde', 'solicitado'] as $k) {
           $v = $request->input($k);
           if ($v !== null && $v !== '') {
-              $params[$k] = $k === 'solicitado' ? (int) $v : (string) $v;
+              $cursor_array[$k] = $k === 'solicitado' ? (int) $v : (string) $v;
           }
       }
-      $cursor = json_encode($params, JSON_FORCE_OBJECT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+      $cursor_array['user'] = $this->usuario()->user_name;
+      $cursor = json_encode($cursor_array, JSON_FORCE_OBJECT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   
       // Up to 100 signed round trips: more than PHP's default 30 s
       set_time_limit(0);
@@ -452,7 +502,7 @@ class AutoexclusionController extends Controller
               throw new \UnexpectedValueException("Se superó el máximo de $maxPages páginas");
             }
 
-            $r = $this->CMS->post('descargar', ['body' => $cursor, 'content_type' => 'application/json']);
+            $r = $this->CMS->post('descargar', ['json' => $cursor_array]);
             if (! $r->successful()) {
               return $this->apiError($r);
             }
@@ -507,13 +557,17 @@ class AutoexclusionController extends Controller
             if ($next === false) {
               throw new \UnexpectedValueException("Página $page: no se pudo leer cursor.json");
             }
-            if ($next === $cursor) {
+            
+            $next_array = json_decode($next,true);
+            $next_array['user'] = $this->usuario()->user_name;
+
+            if($this->arraysDeepEquals($next_array,$cursor_array)){
               throw new \UnexpectedValueException(
                 "Página $page: la API devolvió el mismo cursor, se corta para no entrar en loop"
               );
             }
 
-            $cursor = $next;
+            $cursor_array = $next_array;
         }
 
         fclose($merged);
@@ -565,6 +619,31 @@ class AutoexclusionController extends Controller
           $this->descargar_removeTempDir($dir);
         }
       }
+  }
+
+  private function arraysDeepEquals(array $a, array $b): bool {
+      if (count($a) !== count($b)) {
+          return false;
+      }
+
+      ksort($a);
+      ksort($b);
+
+      foreach ($a as $key => $value) {
+          if (!array_key_exists($key, $b)) {
+              return false;
+          }
+
+          if (is_array($value) && is_array($b[$key])) {
+              if (!arraysDeepEquals($value, $b[$key])) {
+                  return false;
+              }
+          } elseif ($value !== $b[$key]) {
+              return false;
+          }
+      }
+
+      return true;
   }
   
   /** Extracts $csv to $dest and checks it against its .md5 (same base name) */
@@ -668,23 +747,6 @@ class AutoexclusionController extends Controller
           @unlink($file);
       }
       @rmdir($dir);
-  }
-
-  private function apiError(CmsApiResponse $r, callable $map = null) : JsonResponse
-  {
-      Log::warning('API error', ['status' => $r->status, 'verified' => $r->verified, 'body' => $r->body]);
-      try {
-          $body = $r->json();
-      }
-      catch (\RuntimeException $e) {
-          $body = null;   // not JSON: an HTML error page from Apache, a proxy, ...
-      }
-  
-      if (is_array($body)) {
-          return response()->json($map ? $map($body) : $body, 422);
-      }
-  
-      return response()->json(['error' => 'API ERROR '.$r->status, 'body' => $r->body], 422);
   }
 
   //Función para agregar un nuevo autoexcluido complet, o editar uno existente
@@ -1089,6 +1151,7 @@ class AutoexclusionController extends Controller
           unset($json['archivo']);
         }
 
+        $json['user'] = $this->usuario()->user_name;
         $r = $this->CMS->post('appSubirArchivo', compact('json', 'attachments'));
  
         if (! $r->successful()) {
@@ -1246,6 +1309,8 @@ class AutoexclusionController extends Controller
     }
 
     $json = compact('id_autoexclusion');
+    $json['user'] = $this->usuario()->user_name;
+
     $r = $this->CMS->post('appObtenerConHistorial',compact('json'));
     if (!$r->successful()) {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
@@ -1306,6 +1371,8 @@ class AutoexclusionController extends Controller
     }
 
     $json = compact('id_autoexclusion');
+    $json['user'] = $this->usuario()->user_name;
+
     $r = $this->CMS->post('appObtenerConHistorial',compact('json'));
     if (!$r->successful()) {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
@@ -1343,6 +1410,8 @@ class AutoexclusionController extends Controller
     }
 
     $json = compact('id_autoexclusion');
+    $json['user'] = $this->usuario()->user_name;
+
     $r = $this->CMS->post('appObtenerConHistorial',compact('json'));
     if (!$r->successful()) {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
@@ -1388,6 +1457,7 @@ class AutoexclusionController extends Controller
     }
 
     $json = compact('id_autoexclusion','de','a');
+    $json['user'] = $this->usuario()->user_name;
 
     $r = $this->CMS->post('appCambiarEstado',compact('json'));
     if (!$r->successful()) {
@@ -1525,7 +1595,7 @@ private function errorsFailResponse($errors_all, $errors) {
     }
 
     $id_autoexclusion = $request->id_autoexclusion;
-    $user = UsuarioController::getInstancia()->quienSoy()['usuario']->user_name;
+    $user = $this->usuario()->user_name;
     $json = compact('id_autoexclusion','user');
     $r = $this->CMS->post('appEliminar',compact('json'));
 
@@ -1560,7 +1630,7 @@ private function errorsFailResponse($errors_all, $errors) {
     }
 
     $id_autoexclusion = $request->id_autoexclusion;
-    $user = UsuarioController::getInstancia()->quienSoy()['usuario']->user_name;
+    $user = $this->usuario()->user_name;
     $json = compact('id_autoexclusion','user');
     $r = $this->CMS->post('appDeseliminar',compact('json'));
 
@@ -2307,16 +2377,14 @@ private function errorsFailResponse($errors_all, $errors) {
     }
 
   public function destruirPapel(Request $request){
-    $user = UsuarioController::getInstancia()->quienSoy()['usuario'];
-    $ae_estado = null;
-    
+    $user = $this->usuario()->user_name;
     $id_autoexclusion = $request->id_autoexclusion ?? null;
 
     if($id_autoexclusion === null){
       return response()->json(['id_autoexclusion' => 'Falta el id de la autoexclusión'], 422);
     }
 
-    $json = compact('id_autoexclusion');
+    $json = compact('id_autoexclusion','user');
     $r = $this->CMS->post('appObtenerConHistorial',compact('json'));
 
     if (!$r->successful()) {
@@ -2330,9 +2398,9 @@ private function errorsFailResponse($errors_all, $errors) {
 
     $ae = ($r->json() ?? [])['autoexcluido'] ?? [];
 
-    $user = UsuarioController::getInstancia()->quienSoy()['usuario'];
+    $u = UsuarioController::getInstancia()->quienSoy()['usuario'];
     Validator::make($ae, [
-    ], [], self::$atributos)->after(function($validator) use ($user){
+    ], [], self::$atributos)->after(function($validator) use ($u){
       if($validator->errors()->any()) return;
       $ae = $validator->getData();
       if(!in_array($ae['origen'],['Santa Fe','Rosario','Melincué'])){
@@ -2343,14 +2411,15 @@ private function errorsFailResponse($errors_all, $errors) {
         return $validator->errors()->add('message','El papel ya fue destruido por '.$ae['papel_destruido_by'].' el '.$ae['papel_destruido_at']);
       }
 
-      if(!$user->es_superusuario || (!$user->es_administrador && !$user->usuarioTieneCasino($casino->id_casino))){
+      if(!$u->es_superusuario || (!$u->es_administrador && !$u->usuarioTieneCasino($casino->id_casino))){
         return $validator->errors()->add('message', 'No tiene acceso');
       }
     })->validate();
 
     $json = [
       'id_autoexclusion' => $id_autoexclusion,
-      'papel_destruido_by' => $user->user_name
+      'papel_destruido_by' => $user,
+      'user' => $user
     ];
 
     $r = $this->CMS->post('appDestruirPapel',compact('json'));
@@ -2492,5 +2561,54 @@ private function errorsFailResponse($errors_all, $errors) {
       'total_pages' => $total_pages,
       'data'        => $data,
     ]);
+  }
+
+  private function apiError(CmsApiResponse $r, callable $map = null) : JsonResponse
+  {
+      Log::warning('API error', ['status' => $r->status, 'verified' => $r->verified, 'body' => $r->body]);
+      try {
+          $body = $r->json();
+      }
+      catch (\RuntimeException $e) {
+          $body = null;   // not JSON: an HTML error page from Apache, a proxy, ...
+      }
+  
+      if (is_array($body)) {
+          $body = $this->validation_errors_legibles($body);
+          return response()->json($map ? $map($body) : $body, 422);
+      }
+  
+      return response()->json(['error' => 'API ERROR '.$r->status, 'body' => $r->body], 422);
+  }
+
+  private function validation_errors_legibles(array $errors){
+    static $map = [
+      'validation.required' => 'El valor es requerido',
+      'validation.integer' => 'El valor tiene que ser un número entero',
+      'validation.numeric' => 'El valor tiene que ser numerico',
+      'validation.string' => 'El valor tiene que ser texto',
+      'validation.date' => 'El valor tiene que ser una fecha en formato AAAA-MM-DD',
+      'validation.before_or_equal' => 'Es una fecha futura',
+      'validation.digits_between' => 'Supera la longitud maxima',
+      'validation.max' => 'Supera la longitud maxima',
+      'validation.exists' => 'No es un valor valido',
+      'validation.in' => 'No es un valor valido',
+      'validation.email' => 'Tiene que ser un correo valido'
+    ];
+    $new_errors = [];
+    foreach($errors as $k => $kerrs){
+      if(is_array($kerrs)){
+        foreach($kerrs as $e){
+          $new_errors[$k] = $new_errors[$k] ?? [];
+          $new_errors[$k][] = $map[$e] ?? $e;
+        }
+      }
+      else{
+        $new_errors[$k] = [
+          $map[$kerrs] ?? $kerrs
+        ];
+      }
+    }
+    return $new_errors;
   }
 }

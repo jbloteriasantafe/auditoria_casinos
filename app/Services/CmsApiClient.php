@@ -694,13 +694,23 @@ class CmsApiClient
 
     private function pemToDer($pem)
     {
-        if (! preg_match('/-----BEGIN (CMS|PKCS7)-----(.+?)-----END \1-----/s', $pem, $m)) {
-            throw new RuntimeException('The response is not a PEM envelope.');
+        if (! preg_match('/-----BEGIN (CMS|PKCS7)-----/', $pem, $m, PREG_OFFSET_CAPTURE)) {
+            throw new RuntimeException('The response has no PEM BEGIN line.');
         }
 
-        $der = base64_decode(preg_replace('/\s+/', '', $m[2]), true);
+        $label = $m[1][0];
+        $start = $m[0][1] + strlen($m[0][0]);
+        $end   = strpos($pem, "-----END {$label}-----", $start);
+
+        if ($end === false) {
+            throw new RuntimeException('The response has no matching PEM END line.');
+        }
+
+        $b64 = str_replace(["\r", "\n", "\t", ' '], '', substr($pem, $start, $end - $start));
+        $der = base64_decode($b64, true);
+
         if ($der === false || $der === '') {
-            throw new RuntimeException('The response is not a PEM envelope.');
+            throw new RuntimeException('The PEM body is not valid base64.');
         }
 
         return $der;
