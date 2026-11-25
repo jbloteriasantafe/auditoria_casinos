@@ -199,7 +199,11 @@ class CmsApiClient
             if (strpos($lower, 'x-api-') === 0 || $lower === 'content-type' || $lower === 'attachment') {
                 throw new RuntimeException("Header [$name] is set by the client itself.");
             }
-            $headers[$name] = $value;
+            if($name !== 'accept-encoding' 
+            || ($name === 'accept-encoding' && $value === 'identity')
+            || ($name === 'accept-encoding' && $value === 'gzip' && function_exists('gzdecode'))){
+                $headers[$name] = $value;
+            }
         }
 
         // Attachments travel outside the envelope, each one signed and encrypted
@@ -290,6 +294,7 @@ class CmsApiClient
 
         list($headers, $body) = $this->parseEntity($entity);
         $this->checkResponseHeaders($headers, $iat, $jti);
+        list($headers, $body) = $this->decodeContent($headers, $body);
 
         return new CmsApiResponse($status, $headers, $body, true, $transport);
     }
@@ -530,6 +535,39 @@ class CmsApiClient
         if (! ctype_digit($responseIat) || abs((int) $responseIat - time()) > self::FRESHNESS_WINDOW) {
             throw new RuntimeException('Response X-API-Iat missing or out of range.');
         }
+    }
+
+    /**
+     * Undoes Content-Encoding: gzip of the signed entity. Runs only after the
+     * signature check: the signature covers the compressed bytes.
+     */
+    private function decodeContent(array $headers, $body)
+    {
+        $encoding = isset($headers['content-encoding'])
+            ? strtolower(trim(implode(',', $headers['content-encoding'])))
+            : '';
+
+        \Log::debug('CMS respuesta', ['content-encoding' => $encoding, 'bytes' => strlen($body)]);
+
+        if ($encoding === '' || $encoding === 'identity') {
+            return [$headers, $body];
+        }
+        if ($encoding !== 'gzip' && $encoding !== 'x-gzip') {
+            throw new RuntimeException("Unsupported response Content-Encoding: $encoding");
+        }
+        if (! function_exists('gzdecode')) {
+            throw new RuntimeException('The response is gzipped and ext-zlib is not available.');
+        }
+
+        $decoded = @gzdecode($body);
+        if ($decoded === false) {
+            throw new RuntimeException('Cannot gunzip the response body.');
+        }
+
+        // The body is plain now: drop what described the compressed one
+        unset($headers['content-encoding'], $headers['content-length']);
+
+        return [$headers, $decoded];
     }
 
     // ------------------------------------------------------------------------

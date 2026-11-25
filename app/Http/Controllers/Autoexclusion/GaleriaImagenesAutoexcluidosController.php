@@ -22,15 +22,11 @@ class GaleriaImagenesAutoexcluidosController extends Controller
 {
     private static $atributos = [];
     private static $instance;
-    public static function getInstancia($actualizar = true){
+    public static function getInstancia(){
       if (!isset(self::$instance)){
-          self::$instance = new GaleriaImagenesAutoexcluidosController($actualizar);
+          self::$instance = new GaleriaImagenesAutoexcluidosController();
       }
       return self::$instance;
-    }
-
-    public function __construct($actualizar = true){//Actualizar estados antes de cada request
-      if($actualizar) AutoexclusionController::getInstancia(false)->actualizarVencidosRenovados();
     }
 
     public function todo($dni = null){

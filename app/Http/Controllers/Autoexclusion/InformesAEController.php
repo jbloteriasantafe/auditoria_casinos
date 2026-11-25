@@ -26,15 +26,11 @@ class InformesAEController extends Controller
 {
     private static $atributos = [];
     private static $instance;
-    public static function getInstancia($actualizar = true){
+    public static function getInstancia(){
       if (!isset(self::$instance)){
-          self::$instance = new InformesAEController($actualizar);
+          self::$instance = new InformesAEController();
       }
       return self::$instance;
-    }
-
-    public function __construct($actualizar = true){//Actualizar estados antes de cada request
-      if($actualizar) AutoexclusionController::getInstancia(false)->actualizarVencidosRenovados();
     }
 
     public function todo(){

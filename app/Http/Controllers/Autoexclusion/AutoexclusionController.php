@@ -40,22 +40,45 @@ class AutoexclusionController extends Controller
     private static $atributos = [];
 
     private static $instance;
-    public static function getInstancia($actualizar = true){
+    public static function getInstancia(){
       if (!isset(self::$instance)){
-          self::$instance = new AutoexclusionController($actualizar);
+          self::$instance = new AutoexclusionController();
       }
       return self::$instance;
     }
 
     private $CMS = null;
 
-    public function __construct($actualizar = true){//Actualizar estados antes de cada request
+    public function __construct(){
       $this->CMS = app(CmsApiClient::class);
-      if($actualizar) $this->actualizarVencidosRenovados();
     }
 
     private function usuario(){
-      return UsuarioController::getInstancia()->quienSoy()['usuario'];;
+      static $id_usuario = null;
+      static $usuario   = null;
+
+      if($usuario === null){
+        $id_usuario = $id_usuario ?? AuthenticationController::getInstancia()->obtenerIdUsuario();
+
+        if($id_usuario !== null){
+          $usuario = UsuarioController::getInstancia()->buscarUsuario($id_usuario)['usuario'];
+        }
+        else{
+          $api_token = AuthenticationController::getInstancia()->obtenerAPIToken();
+          if($api_token === null){
+            throw new \RuntimeException('No se pudo obtener Usuario logeado ni API Token');
+          }
+          //Armo un faux-user para que se logee en la API de manera unfirme
+          $sha1 = sha1($api_token->token);
+          $usuario = (object)[
+            'es_api_token' => 1,
+            'id_usuario' => $api_token->id_api_token,
+            'user_name' => json_encode(['sha1_token' => $sha1,'ip' => $api_token->ip,'id_api_token' => $api_token->id_api_token])
+          ];
+        }
+      }
+
+      return $usuario;
     }
 
     public function index($dni = ''){
@@ -198,28 +221,53 @@ class AutoexclusionController extends Controller
         || NotasUnificadasController::esPlataformaDeportiva($id_plataforma);
   }
 
-  //Función para buscar los autoexcluidos existentes en el sistema
-  public function buscarAutoexcluidos(Request $request){
-    $filtros = $request->all();
+  public function _buscarAutoexcluidos($filtros,$page,$per_page,$user,$sort_by,$columns){
     $json = array_merge($filtros,[
-      'page' => ($request->page ?? 1),
-      'per_page' => ($request->page_size	?? 10),
-      'user' => $this->usuario()->user_name
+      'page' => $page,
+      'per_page' => $per_page,
+      'user' => $user
     ]);
-    if(isset($request->sort_by)){
-      if(isset($request->sort_by['columna'])){
-        $json['sort'] = $request->sort_by['columna'];
-        if(isset($request->sort_by['orden'])){
-          $json['dir'] = $request->sort_by['orden'];
+
+    if($sort_by !== null && is_array($sort_by)){
+      if(isset($sort_by['columna'])){
+        $json['sort'] = $sort_by['columna'];
+        if(isset($sort_by['orden'])){
+          $json['dir'] = $sort_by['orden'];
         }
       }
     }
-    $r = $this->CMS->post('appBuscar',compact('json'));
+
+    if($columns !== null && is_array($columns) && count($columns) > 0){
+      $json['columns'] = $columns;
+    }
+
+    $json = array_filter($json,function($v){return !is_null($v);});
+    $headers = ['Accept-Encoding' => 'gzip'];
+    $r = $this->CMS->post('appBuscar',compact('json','headers'));
 
     if ($r->successful()) {
-        return $r->json();
+        return ['code' => $r->status,'ok' => true, 'result' => $r->json(),'error' => null];
     } else {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
+        return ['code' => $r->status,'ok' => false,'result' => null,'error' => $r->body];
+    }
+  }
+
+  public function buscarAutoexcluidos(Request $request){
+    $all = $request->all();
+    unset($all['sort_by']);
+    $result = $this->_buscarAutoexcluidos(
+      $all,
+      $request->page ?? 1,
+      $request->page_size	?? 10,
+      $this->usuario()->user_name,
+      isset($request->sort_by)? $request->sort_by : null,
+      null
+    );
+
+    if ($result['ok']) {
+        return $result['result'];
+    } else {
         return [
           'data' => [
             [
@@ -243,8 +291,192 @@ class AutoexclusionController extends Controller
           'per_page' => 10,
           'total' => 1,
           'last_page' => 1,
-          'error' => $r->body
+          'error' => $result['error']
         ];
+    }
+  }
+
+  /**
+   * Listado del padrón de autoexcluidos en JSON, para que lo consuman otros sistemas.
+   * Se expone como GET /api/AE/listado (routes/api.php, detrás del middleware check_API_token).
+   *
+   * Todos los parámetros son opcionales; sin ninguno devuelve el padrón completo paginado.
+   *   fecha_ae_desde / fecha_ae_hasta          filtran ae_estado.fecha_ae
+   *   fecha_cierre_desde / fecha_cierre_hasta  filtran ae_estado.fecha_cierre_ae
+   *   estado     nombres separados por coma, ej: Vigente,Vencido
+   *   page       default 1
+   *   page_size  entero 1..5000 (default 1000) o el literal 'all'
+   */
+  public function listado(Request $request){
+    $validator = Validator::make($request->all(), [
+      'fecha_ae_desde'     => 'nullable|date_format:Y-m-d',
+      'fecha_ae_hasta'     => 'nullable|date_format:Y-m-d',
+      'fecha_cierre_desde' => 'nullable|date_format:Y-m-d',
+      'fecha_cierre_hasta' => 'nullable|date_format:Y-m-d',
+      'estado'             => 'nullable|string|max:200',
+      'page'               => 'nullable|integer|min:1',
+    ], [
+      //El proyecto no tiene resources/lang, así que sin esto salen como 'validation.date_format'
+      'date_format' => 'La fecha tiene que estar en formato YYYY-MM-DD',
+      'integer'     => 'El valor tiene que ser un entero',
+      'min'         => 'El valor es menor al mínimo permitido',
+      'string'      => 'El valor tiene que ser texto',
+      'max'         => 'El valor supera el largo máximo',
+    ], self::$atributos)->after(function($validator){
+      //page_size admite un entero acotado o el literal 'all'; ninguna regla nativa cubre los dos.
+      $data = $validator->getData();
+      if(!isset($data['page_size']) || $data['page_size'] === '' || $data['page_size'] === 'all') return;
+      $ps = $data['page_size'];
+      // is_string guard: ?page_size[]=1 would otherwise throw "Array to string conversion" (500)
+      $es_entero = is_int($ps) || (is_string($ps) && ctype_digit($ps));
+      if(!$es_entero || (int) $ps < 1){
+        $validator->errors()->add('page_size','Tiene que ser un entero como mínimo 1 (o "all")');
+      }
+    });
+
+    if($validator->fails()) return response()->json($validator->errors(),422);
+
+    $rename = [
+      'fecha_ae_desde' => 'estado_fecha_desde',
+      'fecha_ae_hasta' => 'estado_fecha_hasta',
+      'fecha_cierre_desde' => 'estado_fecha_vencimiento_desde',
+      'fecha_cierre_hasta' => 'estado_fecha_vencimiento_hasta',
+      'estado' => 'estados'
+    ];
+    
+    $json = [];
+    $backend_to_frontend = [
+      'nro_dni' => 'nro_dni',
+      'estado_fecha' => 'fecha_ae',
+      'estado_fecha_vencimiento' => 'fecha_cierre_ae',
+      'nombre_localidad' => 'nombre_localidad',
+      'nombre_provincia' => 'nombre_provincia',
+      'codigo_postal' => 'codigo_postal',
+      'estado' => 'estado'
+    ];
+
+    foreach($rename as $krequest => $kbackend){
+      if(empty($request[$krequest])) continue;
+      $json[$kbackend] = $request[$krequest];
+    }
+
+    $user = $this->usuario()->user_name;
+
+    if(array_key_exists('estados',$json)){
+      $json['estados'] = explode(',',$json['estados']);
+
+      $catalog = $this->CMS->post('appCatalog',[
+        'json' => ['user' => $user]
+      ]);
+      if (!$catalog->successful()) {
+          return $this->apiError($catalog);
+      }
+      $catalog = $catalog->json();
+
+      $etiquetas = [];
+      foreach(($catalog['estado'] ?? []) as $v){
+        if(empty($v)) continue;
+        $clave = mb_strtolower(trim($v));
+        $etiquetas[$clave] = $v;
+      }
+
+      $estados = [];
+      foreach($json['estados'] as $pedido){
+        $clave = mb_strtolower(trim($pedido));
+        if($clave === ''){
+          continue;
+        }
+        if(!isset($etiquetas[$clave])){
+          return response()->json([
+            'estado'          => ['Estado desconocido: '.trim($pedido)],
+            'estados_validos' => array_values($etiquetas),
+          ],422);
+        }
+        $estados[] = $etiquetas[$clave];
+      }
+
+      if(empty($estados)){
+        unset($json['estados']);
+      }
+      else{
+        $json['estados'] = $estados;
+      }
+    }
+
+    //Obtengo el max per_page y total con una solicitud ridicula (cuando haya 4294967295*4294967295 AEs se rompe!)
+    $result = $this->_buscarAutoexcluidos($json, 4294967295, 4294967295, $user, null,array_keys($backend_to_frontend));
+    if(!$result['ok']) return response()->json($result['error'],$result['code']);
+
+    $MAX_PROCESS_RATE = (int) $result['result']['per_page']; 
+    $total = (int) $result['result']['total'];
+
+    if($request->page_size === 'all'){
+      $page  = 1;
+      $page_size = $total;
+      $total_pages = $total > 0 ? 1 : 0;
+      $desde = 0;
+    }
+    else{
+      $page      = max(1, (int) ($request->page ?? 1));
+      $page_size = (int) ($request->page_size ?: 1000);
+      $total_pages = (int) ceil($total / $page_size);
+      $desde     = ($page-1) * $page_size;
+    }
+
+    if($page_size > $MAX_PROCESS_RATE){
+      $hasta = min($desde + $page_size, $total) - 1;
+
+      $data = [];
+      $chunk = 0;
+      $result = $this->_buscarAutoexcluidos($json, $chunk + 1, $MAX_PROCESS_RATE, $user, null,array_keys($backend_to_frontend));
+
+      if(!$result['ok']) return response()->json($result['error'],$result['code']);
+
+      while($desde <= $hasta){
+        $rows = $result['result']['data'];
+        $base = $chunk * $MAX_PROCESS_RATE;
+        $from = max(0, $desde - $base);
+        $to   = min(count($rows) - 1, $hasta - $base);
+
+        for($i = $from; $i <= $to; $i++){
+          $ae = $rows[$i];
+          $ae2 = [];
+          foreach($backend_to_frontend as $backend => $frontend){
+            $ae2[$frontend] = $ae[$backend] ?? null;
+          }
+          $data[] = $ae2;
+        }
+
+        // Done once this chunk reaches $hasta, or the backend returned a short (last) page
+        if(($base + $MAX_PROCESS_RATE - 1) >= $hasta || count($rows) < $MAX_PROCESS_RATE) break;
+
+        $chunk++;
+        $result = $this->_buscarAutoexcluidos($json, $chunk + 1, $MAX_PROCESS_RATE, $user, null,array_keys($backend_to_frontend));
+
+        if(!$result['ok']) return response()->json($result['error'],$result['code']);
+        gc_collect_cycles();
+        gc_mem_caches();
+      }
+
+      return response()->json([
+        'total'       => $total,
+        'page'        => $page,
+        'page_size'   => $page_size,
+        'total_pages' => $total_pages,
+        'data'        => $data
+      ],200);
+    }
+    else{
+      $result = $this->_buscarAutoexcluidos($json, $page, $page_size, $user, null,array_keys($backend_to_frontend));
+      if(!$result['ok']) return response()->json($result['error'],$result['code']);
+      $result = $result['result'];
+      return response()->json([
+        'total'       => $total,
+        'page'        => $page,
+        'page_size'   => $page_size,
+        'total_pages' => $total_pages,
+        'data'        => $result['data']
+      ],200);
     }
   }
 
@@ -356,36 +588,6 @@ class AutoexclusionController extends Controller
     ]);
   }
 
-  private static $CMS_errores = [
-    'validation.required' => 'El valor es requerido',
-    'validation.regex'    => 'Formato incorrecto',
-    'validation.date'     => 'Tiene que ser una fecha en formato YYYY-MM-DD',
-    'validation.min'      => 'Es inferior al limite',
-    'validation.max'      => 'Supera el limite',
-    'validation.integer'  => 'Tiene que ser un número entero',
-    'validation.exists'   => 'El valor es incorrecto',
-    'validation.string'   => 'El valor tiene que ser texto',
-    'validation.email'    => 'No es un correo',
-    'validation.before_or_equal' => 'Es una fecha futura',
-    'validation.digits_between'  => 'El número es muy grande',
-    'validation.imageBase64' => 'El formato esperado es JPEG, PNG, WebP o PDF'
-  ];
-
-  private function errores_API_a_front($err_json){
-    $new_err_json = [];
-    foreach($err_json as $k => $err_list){
-      $new_err_json[$k] = [];
-      if(!is_array($err_list)){
-        $new_err_json[$k][] = $err_list;
-        continue;
-      }
-      foreach($err_list as $err){
-        $new_err_json[$k][] = self::$CMS_errores[$err] ?? $err;
-      }
-    }
-    return $new_err_json;
-  }
-
   public function guardar(Request $request){
      try {
         $catalog = $this->CMS->post('appCatalog',[
@@ -433,7 +635,7 @@ class AutoexclusionController extends Controller
                     $body['estado_años_adicionales'] = $body['años_adicionales'];
                     unset($body['años_adicionales']);
                 }
-                return $this->errores_API_a_front($body);
+                return $body;
             });
         }
  
@@ -452,173 +654,202 @@ class AutoexclusionController extends Controller
     }
   }
 
-  public function descargar(Request $request)
-  {
-      $validator = Validator::make($request->all(), [
-          'tipo'        => 'nullable|in:TODOS,NUEVOS,CAMBIARON,ELIMINADOS',
-          'desde'       => 'nullable|string',
-          'solicitado'  => 'nullable|integer',
-      ]);
-      if ($validator->fails()) {
-          return response()->json(['message' => $validator->errors()->first(), 'errors' => $validator->errors()], 422);
+  private function _descargar($tipo = null,$desde = null,$solicitado = null,$user = null){
+    $cursor_array = compact('tipo','desde','solicitado','user');
+    $cursor_array = array_filter($cursor_array,function($v){return !is_null($v);});
+
+    // Up to 100 signed round trips: more than PHP's default 30 s
+    set_time_limit(0);
+
+    $maxPages = 100;   // safety cut
+    $dir      = null;
+    $merged   = null;
+    $zipFile  = null;
+
+    try {
+      $dir = tempnam(sys_get_temp_dir(), 'descarga');
+      if ($dir === false || ! unlink($dir) || ! mkdir($dir, 0700)) {
+        throw new \RuntimeException('No se pudo crear el directorio temporal.');
       }
-  
-      // First request: the parameters that came (solicitados as a number).
-      // Following ones: the cursor.json of the previous page, as is.
-      $cursor_array = [];
-      foreach (['tipo', 'desde', 'solicitado'] as $k) {
-          $v = $request->input($k);
-          if ($v !== null && $v !== '') {
-              $cursor_array[$k] = $k === 'solicitado' ? (int) $v : (string) $v;
+      $csvFile = "$dir/merged.csv";
+      $merged  = fopen($csvFile, 'w+b');
+      if ($merged === false) {
+        throw new \RuntimeException('No se pudo crear el CSV unido.');
+      }
+
+      $header = null;
+      $baseName   = null;
+
+      for ($page = 1; ; $page++) {
+          if ($page > $maxPages) {
+            throw new \UnexpectedValueException("Se superó el máximo de $maxPages páginas");
           }
+
+          $r = $this->CMS->post('descargar', ['json' => $cursor_array]);
+          if (! $r->successful()) {
+            return $this->apiError($r);
+          }
+
+          $type = strtolower((string) $r->header('Content-Type'));
+          if (strpos($type, 'application/zip') !== 0) {
+            throw new \UnexpectedValueException(
+              "Página $page: se esperaba un ZIP y llegó '$type': ".substr($r->body, 0, 500)
+            );
+          }
+
+          $zipPath = "$dir/page.zip";
+          if (file_put_contents($zipPath, $r->body) === false) {
+            throw new \RuntimeException('No se pudo guardar la página.');
+          }
+          unset($r);   // the page can be big: don't keep it twice
+
+          $zip = new \ZipArchive();
+          if ($zip->open($zipPath) !== true) {
+            throw new \UnexpectedValueException("Página $page: el ZIP no se puede abrir");
+          }
+
+          $names = [];
+          for ($i = 0; $i < $zip->numFiles; $i++) {
+            $names[] = $zip->getNameIndex($i);
+          }
+
+          $csvs = array_values(array_filter($names, function ($name) {
+            return substr($name, -4) === '.csv';
+          }));
+          if (! $csvs) {
+            throw new \UnexpectedValueException("Página $page: el ZIP no contiene ningún .csv");
+          }
+
+          foreach ($csvs as $csv) {
+            $this->descargar_extractVerifiedCsv($zip, $names, $csv, "$dir/page.csv");
+
+            if ($baseName === null) {
+              // ae_bd_20260924034531_p1.csv -> ae_bd_20260924034531
+              $baseName = preg_replace('/_p\d+$/', '', basename($csv, '.csv'));
+            }
+
+            $this->descargar_appendCsvPage($merged, "$dir/page.csv", $csv, $header);
+          }
+
+          $next = in_array('cursor.json', $names, true) ? $zip->getFromName('cursor.json') : null;
+          $zip->close();
+
+          if ($next === null) {
+            break;   // no cursor: last page
+          }
+          if ($next === false) {
+            throw new \UnexpectedValueException("Página $page: no se pudo leer cursor.json");
+          }
+          
+          $next_array = json_decode($next,true);
+          $next_array['user'] = $this->usuario()->user_name;
+
+          if($this->arraysDeepEquals($next_array,$cursor_array)){
+            throw new \UnexpectedValueException(
+              "Página $page: la API devolvió el mismo cursor, se corta para no entrar en loop"
+            );
+          }
+
+          $cursor_array = $next_array;
       }
-      $cursor_array['user'] = $this->usuario()->user_name;
-      $cursor = json_encode($cursor_array, JSON_FORCE_OBJECT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  
-      // Up to 100 signed round trips: more than PHP's default 30 s
-      set_time_limit(0);
-  
-      $maxPages = 100;   // safety cut, like the script
-      $dir      = null;
-      $merged   = null;
-      $zipFile  = null;
-  
-      try {
-        $dir = tempnam(sys_get_temp_dir(), 'descarga');
-        if ($dir === false || ! unlink($dir) || ! mkdir($dir, 0700)) {
-          throw new \RuntimeException('No se pudo crear el directorio temporal.');
-        }
-        $csvFile = "$dir/merged.csv";
-        $merged  = fopen($csvFile, 'w+b');
-        if ($merged === false) {
-          throw new \RuntimeException('No se pudo crear el CSV unido.');
-        }
 
-        $header = null;
-        $base   = null;
+      fclose($merged);
+      $merged = null;
 
-        for ($page = 1; ; $page++) {
-            if ($page > $maxPages) {
-              throw new \UnexpectedValueException("Se superó el máximo de $maxPages páginas");
-            }
+      $md5     = hash_file('md5', $csvFile);
+      $entries = max($this->countCsvRecords($csvFile) - 1, 0);   // minus the header
+      $baseName    = preg_replace('/[^A-Za-z0-9._-]/', '_', $baseName) ?: 'descarga';
 
-            $r = $this->CMS->post('descargar', ['json' => $cursor_array]);
-            if (! $r->successful()) {
-              return $this->apiError($r);
-            }
+      $zipFile = tempnam(sys_get_temp_dir(), 'descarga');
+      $zip     = new \ZipArchive();
+      if ($zipFile === false || $zip->open($zipFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+        throw new \RuntimeException('No se pudo crear el ZIP.');
+      }
+      $zip->addFile($csvFile, "$baseName.csv");
+      $zip->addFromString("$baseName.md5", "$md5\n");
+      if (! $zip->close()) {
+        throw new \RuntimeException('No se pudo escribir el ZIP.');
+      }
 
-            $type = strtolower((string) $r->header('Content-Type'));
-            if (strpos($type, 'application/zip') !== 0) {
-              throw new \UnexpectedValueException(
-                "Página $page: se esperaba un ZIP y llegó '$type': ".substr($r->body, 0, 500)
-              );
-            }
+      Log::info('Descarga completa', ['paginas' => $page, 'entradas' => $entries, 'md5' => $md5]);
 
-            $zipPath = "$dir/page.zip";
-            if (file_put_contents($zipPath, $r->body) === false) {
-              throw new \RuntimeException('No se pudo guardar la página.');
-            }
-            unset($r);   // the page can be big: don't keep it twice
-
-            $zip = new \ZipArchive();
-            if ($zip->open($zipPath) !== true) {
-              throw new \UnexpectedValueException("Página $page: el ZIP no se puede abrir");
-            }
-
-            $names = [];
-            for ($i = 0; $i < $zip->numFiles; $i++) {
-              $names[] = $zip->getNameIndex($i);
-            }
-
-            $csvs = array_values(array_filter($names, function ($name) {
-              return substr($name, -4) === '.csv';
-            }));
-            if (! $csvs) {
-              throw new \UnexpectedValueException("Página $page: el ZIP no contiene ningún .csv");
-            }
-
-            foreach ($csvs as $csv) {
-              $this->descargar_extractVerifiedCsv($zip, $names, $csv, "$dir/page.csv");
-
-              if ($base === null) {
-                // ae_bd_20260924034531_p1.csv -> ae_bd_20260924034531
-                $base = preg_replace('/_p\d+$/', '', basename($csv, '.csv'));
-              }
-
-              $this->descargar_appendCsvPage($merged, "$dir/page.csv", $csv, $header);
-            }
-
-            $next = in_array('cursor.json', $names, true) ? $zip->getFromName('cursor.json') : null;
-            $zip->close();
-
-            if ($next === null) {
-              break;   // no cursor: last page
-            }
-            if ($next === false) {
-              throw new \UnexpectedValueException("Página $page: no se pudo leer cursor.json");
-            }
-            
-            $next_array = json_decode($next,true);
-            $next_array['user'] = $this->usuario()->user_name;
-
-            if($this->arraysDeepEquals($next_array,$cursor_array)){
-              throw new \UnexpectedValueException(
-                "Página $page: la API devolvió el mismo cursor, se corta para no entrar en loop"
-              );
-            }
-
-            $cursor_array = $next_array;
-        }
-
+      return [
+        'ok' => true,
+        'dir' => $dir,
+        'baseName' => $baseName,
+        'csvFile' => $csvFile,
+        'entries' => $entries,
+        'md5' => $md5,
+        'zipFile' => $zipFile,
+        'error' => null
+      ];
+    }
+    catch (\Throwable $e) {
+      report($e);
+      if (is_resource($merged)) {
         fclose($merged);
-        $merged = null;
+      }
+      $this->clean_file($zipFile ?? null);
+      $this->clean_dir($dir ?? null);
+      return [
+        'ok' => false,
+        'dir' => null,
+        'csvFile' => null,
+        'entries' => null,
+        'md5' => null,
+        'zipFile' => null,
+        'error' => $e->getMessage()
+      ];
+    }
+  }
 
-        $md5     = hash_file('md5', $csvFile);
-        $entries = max($this->descargar_countCsvRecords($csvFile) - 1, 0);   // minus the header
-        $base    = preg_replace('/[^A-Za-z0-9._-]/', '_', $base) ?: 'descarga';
+  private function clean_file($file){
+    if($file !== null){
+      @unlink($file);
+    }
+  }
 
-        $zipFile = tempnam(sys_get_temp_dir(), 'descarga');
-        $zip     = new \ZipArchive();
-        if ($zipFile === false || $zip->open($zipFile, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-          throw new \RuntimeException('No se pudo crear el ZIP.');
-        }
-        $zip->addFile($csvFile, "$base.csv");
-        $zip->addFromString("$base.md5", "$md5\n");
-        if (! $zip->close()) {
-          throw new \RuntimeException('No se pudo escribir el ZIP.');
-        }
+  private function clean_dir($dir){
+    if ($dir !== null) {
+      foreach (glob("$dir/*") ?: [] as $file) {
+        $this->clean_file($file);
+      }
+      @rmdir($dir);
+    }
+  }
 
-        Log::info('Descarga completa', ['paginas' => $page, 'entradas' => $entries, 'md5' => $md5]);
+  public function descargar(Request $request) {
+    $validator = Validator::make($request->all(), [
+        'tipo'        => 'nullable|in:TODOS,NUEVOS,CAMBIARON,ELIMINADOS',
+        'desde'       => 'nullable|string',
+        'solicitado'  => 'nullable|integer',
+    ]);
+    if ($validator->fails()) {
+        return response()->json(['message' => $validator->errors()->first(), 'errors' => $validator->errors()], 422);
+    }
+  
+    $result = [];
+    try{
+      $result = $this->_descargar($request->tipo ?? null,$request->desde ?? null,$request->solicitado ?? null,$this->usuario()->user_name);
 
-        $response = response()->download($zipFile, "$base.zip", [
+      if($result['ok']){
+        return response()->download($result['zipFile'],$result['baseName'].'.zip', [
             'Content-Type' => 'application/zip',
-            'X-Entradas'   => $entries,
-            'X-MD5'        => $md5,
+            'X-Entradas'   => $result['entries'],
+            'X-MD5'        => $result['md5'],
         ])->deleteFileAfterSend(true);
-
-        $zipFile = null;   // from here on, the response deletes it
-
-        return $response;
       }
-      catch (\UnexpectedValueException $e) {
-        report($e);
-        return response()->json(['message' => $e->getMessage()], 502);
+      else{
+        return response()->json(['message' => $result['error'],'errors' => []],500);
       }
-      catch (\RuntimeException $e) {
-        report($e);
-        return response()->json(['message' => 'API no disponible'], 502);
-      }
-      finally {
-        if (is_resource($merged)) {
-          fclose($merged);
-        }
-        if ($zipFile !== null) {
-          @unlink($zipFile);
-        }
-        if ($dir !== null) {
-          $this->descargar_removeTempDir($dir);
-        }
-      }
+    }
+    catch(\Throwable $e){
+      $this->clean_file($result['zipFile'] ?? null);
+      return response()->json(['message' => $e->getMessage(),'errors' => []],500);
+    }
+    finally{
+      $this->clean_dir($result['dir'] ?? null);
+    }
   }
 
   private function arraysDeepEquals(array $a, array $b): bool {
@@ -720,7 +951,7 @@ class AutoexclusionController extends Controller
   }
   
   /** Records, not lines: a quoted field can span several lines (same as the script's awk) */
-  private function descargar_countCsvRecords($path)
+  private function countCsvRecords($path)
   {
       $in = fopen($path, 'rb');
       if ($in === false) {
@@ -741,524 +972,6 @@ class AutoexclusionController extends Controller
       return $records;
   }
   
-  private function descargar_removeTempDir($dir)
-  {
-      foreach (glob("$dir/*") ?: [] as $file) {
-          @unlink($file);
-      }
-      @rmdir($dir);
-  }
-
-  //Función para agregar un nuevo autoexcluido complet, o editar uno existente
-  //@TODO: Agregar poder enviar la fecha de revocacion si se elige Fin. Por AE en el estado
-  //@TODO: Verificar conflico de fechas segun la fecha_ae, como esta ahora asume que fecha_ae es siempre la ultima AE
-  public function agregarAE(Request $request){
-    $user = UsuarioController::getInstancia()->buscarUsuario(session('id_usuario'))['usuario'];
-    Validator::make($request->all(), [
-      'ae_datos.id_autoexcluido'  => 'nullable|integer|exists:ae_datos,id_autoexcluido',
-      'ae_datos.nro_dni'          => 'required|integer',
-      'ae_datos.apellido'         => 'required|string|max:100',
-      'ae_datos.nombres'          => 'required|string|max:150',
-      'ae_datos.fecha_nacimiento' => 'required|date',
-      'ae_datos.id_sexo'          => 'required|integer|exists:ae_sexo,id_sexo',
-      'ae_datos.domicilio'        => 'nullable|string|max:100',
-      'ae_datos.nro_domicilio'    => 'nullable|string|max:11',
-      'ae_datos.piso'             => 'nullable|string|max:5',
-      'ae_datos.dpto'             => 'nullable|string|max:5',
-      'ae_datos.codigo_postal'    => 'nullable|string|max:10',
-      'ae_datos.nombre_localidad' => 'required|string|max:200',
-      'ae_datos.nombre_provincia' => 'required|string|max:200',
-      'ae_datos.telefono'         => 'required|string|max:200',
-      'ae_datos.correo'           => 'nullable|string|max:100',
-      'ae_datos.id_ocupacion'     => 'required|integer|exists:ae_ocupacion,id_ocupacion',
-      'ae_datos.id_capacitacion'  => 'required|integer|exists:ae_capacitacion,id_capacitacion',
-      'ae_datos.id_estado_civil'  => 'required|integer|exists:ae_estado_civil,id_estado_civil',
-      'ae_datos_contacto.nombre_apellido'  => 'nullable|string|max:200',
-      'ae_datos_contacto.domicilio'        => 'nullable|string|max:200',
-      'ae_datos_contacto.nombre_localidad' => 'nullable|string|max:200',
-      'ae_datos_contacto.nombre_provincia' => 'nullable|string|max:200',
-      'ae_datos_contacto.telefono'         => 'nullable|string|max:200',
-      'ae_datos_contacto.vinculo'          => 'nullable|string|max:200',
-      'ae_estado.id_nombre_estado'  => 'required|integer|exists:ae_nombre_estado,id_nombre_estado',
-      'ae_estado.id_casino'         => 'nullable|integer|exists:casino,id_casino',
-      //Sin `exists:plataforma`: puede ser una de apuestas deportivas, que está en otra tabla.
-      //La existencia se chequea abajo con existePlataforma().
-      'ae_estado.id_plataforma'     => 'nullable|integer',
-      'ae_estado.fecha_ae'          => 'required|date',
-      'ae_estado.años_adicionales'  => 'nullable|integer|min:0',
-      'ae_estado.alcance_interjurisdiccional'  => 'nullable|integer|in:1,0',
-      'hace_encuesta'                         => 'required|boolean',
-      'ae_encuesta.id_juego_preferido'        => 'nullable|integer|exists:ae_juego_preferido,id_juego_preferido',
-      'ae_encuesta.id_frecuencia_asistencia'  => 'nullable|integer|exists:ae_frecuencia_asistencia,id_frecuencia',
-      'ae_encuesta.veces'                     => 'nullable|integer',
-      'ae_encuesta.tiempo_jugado'             => 'nullable|integer',
-      'ae_encuesta.club_jugadores'            => 'nullable|string|max:2',
-      'ae_encuesta.conoce_plataformas'        => 'nullable|string|max:2',
-      'ae_encuesta.utiliza_plataformas'       => 'nullable|string|max:2',
-      'ae_encuesta.juego_responsable'         => 'nullable|string|max:2',
-      'ae_encuesta.autocontrol_juego'         => 'nullable|string|max:2',
-      'ae_encuesta.recibir_informacion'       => 'nullable|string|max:2',
-      'ae_encuesta.medio_recibir_informacion' => 'nullable|string|max:100',
-      'ae_encuesta.como_asiste'               => 'nullable|integer|in:0,1',
-      'ae_encuesta.observacion'               => 'nullable|string|max:1000',
-      'ae_importacion.foto1'                => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-      'ae_importacion.foto2'                => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-      'ae_importacion.solicitud_ae'         => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-      'ae_importacion.solicitud_revocacion' => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-      'ae_importacion.scandni'              => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-      'ae_importacion.caratula'              => 'nullable|file|mimes:jpg,jpeg,png,pdf',
-    ], array(), self::$atributos)->after(function($validator) use ($user){
-      $data = $validator->getData();
-      $estado = $data['ae_estado']['id_nombre_estado'];
-      $id_ae = $data['ae_datos']['id_autoexcluido'] ?? null;
-      $id_casino = $data['ae_estado']['id_casino'] ?? null;
-      $id_plataforma = $data['ae_estado']['id_plataforma'] ?? null;
-
-      if(is_null($id_plataforma) && is_null($id_casino)){
-        $validator->errors()->add('ae_estado.id_casino','Seleccione un casino');
-        $validator->errors()->add('ae_estado.id_plataforma','Seleccione una plataforma');
-        return;
-      }
-
-      $estado_bd = $id_ae !== null? 
-        DB::table('ae_estado')->where('id_autoexcluido',$id_ae)->first() 
-      : null;
-      $estado_bd = $estado_bd !== null? $estado_bd->id_nombre_estado : null;
-      
-      if($id_ae !== null && $estado_bd === null){
-        return $validator->errors()->add('ae_datos.id_autoexcluido','Inconsistencia de BD, el autoexcluido no tiene estado');
-      }
-      
-      //Solo se modifican los pendientes de validación a menos que sea el superusuario
-      $puede_agregar_modificar = false;
-      if($user->es_superusuario){
-        $puede_agregar_modificar = true;
-      }
-      elseif(in_array($estado,[3])){
-        $puede_agregar_modificar = true;
-      }
-      
-      if(!($puede_agregar_modificar)){
-        return $validator->errors()->add('permisos','No puede realizar esta acción');
-      }
-      if(!is_null($id_plataforma) && !$this->existePlataforma($id_plataforma)){
-        $validator->errors()->add('ae_estado.id_plataforma','La plataforma seleccionada no existe');
-      }
-      if(!$user->es_superusuario){
-        if(!is_null($id_casino) && !$user->usuarioTieneCasino($id_casino)){
-          $validator->errors()->add('ae_estado.id_casino', 'No tiene acceso a ese casino');
-        }
-        else if(!is_null($id_plataforma) && !$user->tienePermiso('aym_ae_plataformas')){
-          $validator->errors()->add('ae_estado.id_casino', 'No tiene acceso a esa plataforma');
-        }
-        else if(is_null($id_casino) == is_null($id_plataforma)){
-          $validator->errors()->add('ae_estado.id_casino','Error al procesar el casino.');
-        }
-      }
-      if(!is_numeric($data['ae_datos']['nro_domicilio']) && !empty($data['ae_datos']['nro_domicilio'])){
-        $validator->errors()->add('ae_datos.nro_domicilio','El valor no es numérico');
-      }
-      if(!$user->es_superusuario && $user->es_fiscalizador && !$data['hace_encuesta']){
-        $validator->errors()->add('hace_encuesta', 'La encuesta no es opcional para los fiscalizadores');
-      }
-
-      $todos_vencidos = true;
-      {
-        $aes = AE\Autoexcluido::where('nro_dni','=', $data['ae_datos']['nro_dni'])->get();
-        foreach($aes as $ae){
-          $e = $ae->estado;
-          $vencido = $e->id_nombre_estado == 4 || $e->id_nombre_estado == 5 || $ae->estado_transicionable == 5;
-          $todos_vencidos = $vencido && $todos_vencidos;
-          if(!$todos_vencidos) break;
-        }
-      }
-      //Si es para crear uno nuevo y ya hay uno vigente, error
-      if(is_null($id_ae) && !$todos_vencidos){
-        $validator->errors()->add('ae_datos.nro_dni', 'Ya existe un autoexcluido vigente con ese DNI.');
-      }
-
-      if($this->resolucion_por_fecha($data['ae_estado']['fecha_ae']) == env('NOMBRE_NUEVA_RESOLUCION','494')){
-        if(!isset($data['ae_estado']['años_adicionales'])){
-          $validator->errors()->add('ae_estado.años_adicionales', 'El valor es requerido');
-        }
-        if(!isset($data['ae_estado']['alcance_interjurisdiccional'])){
-          $validator->errors()->add('ae_estado.alcance_interjurisdiccional', 'El valor es requerido');
-        }
-      }
-    })->validate();
-    
-    $esNuevo = false;
-    DB::transaction(function() use($request, &$esNuevo, $user){
-      $ae_datos = $request['ae_datos'];
-      $ae = null;
-      if(is_null($ae_datos['id_autoexcluido'])){
-        $ae = new AE\Autoexcluido;
-        $esNuevo = true;
-      }
-      else{
-        $ae = AE\Autoexcluido::find($ae_datos['id_autoexcluido']);
-        $esNuevo = false;
-      }
-
-      foreach($ae_datos as $key => $val){
-        $ae->{$key} = $val;
-      }
-      
-      $ae->save();
-      
-      $contacto = $ae->contacto;
-      if(is_null($contacto)){
-        $contacto = new AE\ContactoAE;
-        $contacto->id_autoexcluido = $ae->id_autoexcluido;
-      }
-      
-      $ae_datos_contacto = $request['ae_datos_contacto'];
-      foreach($ae_datos_contacto as $key => $val){
-        $contacto->{$key} = $val;
-      }
-      $contacto->save();
-      
-      $estado = $request['ae_estado'];
-      $estado['id_usuario'] = $user->id_usuario;
-      $this->setearEstado($ae,$estado);
-
-      $encuesta = $ae->encuesta;
-      if($request['hace_encuesta']){
-        if(is_null($encuesta)){
-          $encuesta = new AE\Encuesta;
-          $encuesta->id_autoexcluido = $ae->id_autoexcluido;
-        }
-        $ae_encuesta = $request['ae_encuesta'];
-        foreach($ae_encuesta as $key => $val){
-          $encuesta->{$key} = $val;
-        }
-        $encuesta->save();
-      }
-      else{
-        if(!is_null($encuesta)){
-          $encuesta->delete();
-        }
-      }
-      $this->subirImportacionArchivos($ae,$request['ae_importacion']);
-    });
-
-    $this->_logearCarga('alta_individual', [
-      'nro_dni'       => $request['ae_datos']['nro_dni'] ?? null,
-      'id_casino'     => $request['ae_estado']['id_casino'] ?? null,
-      'id_plataforma' => $request['ae_estado']['id_plataforma'] ?? null,
-      'alta_nueva'    => $esNuevo,//false = se editó un AE existente
-    ]);
-
-    return ['nuevo' => $esNuevo];
-  }
-
-  public function generarFechas($fecha_ae,$resolucion,$primer_ae,int $años_adicionales){//Usado en APIAEController
-    $date_ae = date_create_from_format('Y-m-d',$fecha_ae);
-    $ret = new \stdClass();
-    // @BUG? (definir bien los limites): Si quiero ser compatible
-    // con el el frontend tengo que ponerle 1 dia menos
-    if($resolucion == '983'){
-      $ret->fecha_renovacion    = (clone $date_ae)->modify('+149 day')->format('Y-m-d');
-      $ret->fecha_vencimiento   = (clone $date_ae)->modify('+179 day')->format('Y-m-d');
-      $ret->fecha_cierre_ae     = (clone $date_ae)->modify('+364 day')->format('Y-m-d');
-      $ret->años_adicionales    = null;
-      $ret->fecha_cierre_minima = null;
-    }
-    else if ($resolucion == env('NOMBRE_NUEVA_RESOLUCION','494')){
-      $ret->fecha_renovacion    = null;
-      $ret->fecha_vencimiento   = null;
-
-      $fecha_cierre_minima = (clone $date_ae)->modify('+364 day');
-      $ret->fecha_cierre_minima = $fecha_cierre_minima->format('Y-m-d');
-
-      $años_adicionales = $años_adicionales < 0? 0 : $años_adicionales;
-      $ret->años_adicionales = $años_adicionales;
-
-      $fecha_cierre_ae = (clone $fecha_cierre_minima);
-      while($años_adicionales > 0){
-        //el primer vencimiento ocurre despues que $HOY > fecha_cierre_minima, se le agrega un día
-        //si años = 0, pasaría a "vencido", pero como esta extendido
-        //-- es como que se autoexcluye devuelta el día siguiente -- (+1 day) 
-        //y despues +364 day como arriba
-        $fecha_cierre_ae = $fecha_cierre_ae->modify('+1 day');
-        $fecha_cierre_ae = $fecha_cierre_ae->modify('+364 day');
-        $años_adicionales--;
-      }
-
-      $ret->fecha_cierre_ae = $fecha_cierre_ae->format('Y-m-d');
-    }
-    else{
-      throw new \Exception("Resolucion $resolucion sin implementar");
-    }
-    return $ret;
-  }
-
-  public function generarEstado(Request $request,$fecha_ae,$dni){//Usado en front
-    $años_adicionales = 0;
-    if(isset($request->años_adicionales) && ctype_digit($request->años_adicionales)){
-      $años_adicionales = intval($request->años_adicionales);
-    }
-
-    $alcance_interjurisdiccional = null;
-    if(isset($request->alcance_interjurisdiccional) && ctype_digit($request->alcance_interjurisdiccional)){
-      $alcance_interjurisdiccional = intval($request->alcance_interjurisdiccional);
-    }
-    
-    $ae = AE\Autoexcluido::where('nro_dni',$dni)
-    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
-    ->where('ae_estado.fecha_ae','<=',$fecha_ae)
-    ->orderBy('ae_estado.fecha_ae','desc')
-    ->first();
-    $resolucion = $this->resolucion_por_fecha($fecha_ae);
-    if($resolucion == '983'){
-      $años_adicionales = 0;
-    }
-    if($alcance_interjurisdiccional !== null){
-      $alcance_interjurisdiccional = !!$alcance_interjurisdiccional;
-    }
-    $primer_ae = $ae === null || $ae->es_primer_ae;
-    $fechas = (array) $this->generarFechas($fecha_ae,$resolucion,$primer_ae,$años_adicionales);
-    $alcance_interjurisdiccional = $alcance_interjurisdiccional === null? 
-      ''
-    : (
-      (!!$alcance_interjurisdiccional)? 1 : 0
-    );
-
-    return [
-      'resolucion' => $resolucion,
-      'fechas' => $fechas,
-      'primer_ae' => $primer_ae,
-      'alcance_interjurisdiccional' => $alcance_interjurisdiccional
-    ];
-  }
-
-  public function setearEstado($ae,$ae_estado){//Usado en APIAEController
-    $estado = $ae->estado;
-    if(is_null($estado)){
-      $estado = new AE\EstadoAE;
-      $estado->id_autoexcluido = $ae->id_autoexcluido;
-    }
-
-    $estado->id_nombre_estado = $ae_estado['id_nombre_estado'];
-    $estado->fecha_ae = $ae_estado['fecha_ae'];
-    $estado->resolucion = $this->resolucion_por_fecha($estado->fecha_ae);
-    $estado->id_casino = $ae_estado['id_casino'] ?? null;
-    $estado->id_plataforma = $ae_estado['id_plataforma'] ?? null;
-    $estado->años_adicionales = $ae_estado['años_adicionales'] ?? 0;
-    $estado->alcance_interjurisdiccional = $ae_estado['alcance_interjurisdiccional'] ?? null;
-    $fs = $this->generarFechas($estado->fecha_ae,$estado->resolucion,$ae->es_primer_ae,$estado->años_adicionales);
-    $estado->fecha_vencimiento = $fs->fecha_vencimiento;
-    $estado->fecha_renovacion  = $fs->fecha_renovacion;
-    $estado->fecha_cierre_ae   = $fs->fecha_cierre_ae;
-    $estado->fecha_revocacion_ae = null;
-    $estado->fecha_cierre_minima = $fs->fecha_cierre_minima;
-    $estado->años_adicionales = $fs->años_adicionales;
-    $estado->ultima_actualizacion_estado = '1970-01-01';
-
-    if($estado->resolucion == '983'){
-      //@IMPORTANTE: que cuando se finalize este seteado en algo la fecha de revocacion, para en un futuro saber si finalizo
-      if($estado->id_nombre_estado == 4){//Fin por AE
-        if(!empty($ae_estado['fecha_revocacion_ae'])){
-          $estado->fecha_revocacion_ae = $ae_estado['fecha_revocacion_ae'];
-        }
-        else if(!empty($estado->fecha_revocacion_ae)){//Si ya tenia una fecha_revocacion_ae, le dejo esa
-          //Lo mantengo
-        }
-        else if(empty($ae_estado['fecha_revocacion_ae'])){//Le pongo la de hoy si no me mando una  
-          $estado->fecha_revocacion_ae = date('Y-m-d');
-        }
-        else{
-          $estado->fecha_revocacion_ae = null;
-        }
-      }
-      //Si lo modificaron a vencido o estaba vencido y lo corrigieron (ej el apellido, la dirección, etc), mantenerle la fecha de revocacion
-      else if($estado->id_nombre_estado == 5){//Vencido
-        //Lo mantengo lo que tenia
-      }
-      //En cualquier otro caso, se le limpia la fecha de revocación
-      else{
-        $estado->fecha_revocacion_ae = null;
-      }
-    }
-
-    $estado->save();
-  }
-
-  public function subirImportacionArchivos($ae,$ae_importacion) {//Usado en APIAEController
-    $importacion = $ae->importacion;
-    if (is_null($importacion)){
-      $importacion = new AE\ImportacionAE;
-      $importacion->id_autoexcluido = $ae->id_autoexcluido;
-    }
-
-    //consigo el path del directorio raiz del proyecto
-    $pathCons = realpath('../') . '/public/importacionesAutoexcluidos/';
-
-    //fecha actual, sin formatear
-    $ahora = date("dmY");
-
-    $carpeta = ['foto1' => 'fotos/', 
-                'foto2' => 'fotos/',
-                'scandni' => 'documentos/',
-                'solicitud_ae' => 'solicitudes/',
-                'solicitud_revocacion' => 'solicitudes/',
-                'caratula' => 'solicitudes/'
-              ];
-    $numero_identificador = ['foto1' => '1',
-                              'foto2' => '2',
-                              'scandni' => '3', 
-                              'solicitud_ae' => '4',
-                              'solicitud_revocacion' => '5',
-                              'caratula' => 'CAR'];
-    
-    foreach($carpeta as $tipo => $ignorar){
-      if(is_null($ae_importacion) || !array_key_exists($tipo,$ae_importacion)){//Si no viene en el request, lo borro
-        $importacion->{$tipo} = NULL;
-      }
-    }
-    if(!is_null($ae_importacion)) foreach($ae_importacion as $tipo => $file){
-      //No esta en el arreglo de arriba, ignoro
-      if(!array_key_exists($tipo,$carpeta) || !array_key_exists($tipo,$numero_identificador)) continue;
-      if(is_null($file)){//Si viene en el request y es nulo, lo considero que es el mismo archivo
-        continue;
-      }
-      $barra = strpos($file->getMimeType(),'/');
-      $extension = substr($file->getMimeType(),$barra+1);
-      $nombre_archivo = $ahora . '-' . $ae->nro_dni . '-' . $numero_identificador[$tipo] . '.' . $extension;
-      $path = $pathCons . $carpeta[$tipo] . $nombre_archivo;
-      copy($file->getRealPath(),$path);
-      $importacion->{$tipo} = $nombre_archivo;
-    }
-    $importacion->save();
-  }
-
-  public function subirArchivo(Request $request) {
-    try {
-        $json        = $request->input();
-        $attachments = [];
-
-        $archivo = $request->file('archivo') ?? null;
-        $filename = null;
-        if($archivo !== null){
-          if (! $archivo->isValid()) {
-              return response()->json(['message' => ("archivo: ".$archivo->getErrorMessage())], 422);
-          }
-          $filename = $archivo->getClientOriginalName();
-          $attachments['archivo'] = [
-              'path'     => $archivo->getRealPath(),
-              'filename' => $filename,
-          ];
-          unset($json['archivo']);
-        }
-
-        $json['user'] = $this->usuario()->user_name;
-        $r = $this->CMS->post('appSubirArchivo', compact('json', 'attachments'));
- 
-        if (! $r->successful()) {
-            return $this->apiError($r, function (array $body) {
-                if (array_key_exists('id_autoexclusion', $body)) {
-                    $body['nro_dni'] = $body['id_autoexclusion'];
-                    unset($body['id_autoexclusion']);
-                }
-                if (array_key_exists('archivo', $body)) {
-                    $body['nro_dni'] = $body['archivo'];
-                    unset($body['archivo']);
-                }
-                return $body;
-            });
-        }
- 
-        $this->_logearCarga('adjunto', [
-          'id_autoexclusion' => $request->id_autoexclusion,
-          'nro_dni'         => $request->nro_dni,
-          'tipo_archivo'    => $request->tipo_archivo,
-          'archivo'         => $filename,
-        ]);
- 
-        return $r->json();
-    }
-    catch (\RuntimeException $e) {
-        // Network or proxy failure, or a response that failed decryption / signature checks
-        report($e);
- 
-        return response()->json(['message' => 'API no disponible'], 502);
-    }
-  }
-
-  public function resolucion_por_fecha($fecha){
-    return $fecha > env('FECHA_FIN_R983','2026-09-09')? env('NOMBRE_NUEVA_RESOLUCION','494') : '983'; 
-  }
-
-  public function existeAutoexcluido($dni,$date = null){//Usado en APIAEController
-    $date = $date ?? date('Y-m-d');
-    $aes = AE\Autoexcluido::where('nro_dni',$dni)
-    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
-    ->where('ae_estado.fecha_ae','<=',$date)
-    ->get();
-
-    $todos_vencidos = true;
-    foreach($aes as $ae){
-      $e = $ae->estado;
-      $vencido = $e->id_nombre_estado == 5 || $ae->estado_transicionable == 5;
-      $todos_vencidos = $vencido && $todos_vencidos;
-      if(!$todos_vencidos) break;
-    }
-
-    $resolucion = $this->resolucion_por_fecha($date);
-    //Si estan todos los anteriores finalizados (o no hay), dejo crear uno nuevo.
-    if($todos_vencidos){
-      //Si ya estuvo AE retorno -1 sino 0
-      if(count($aes) > 0) return ['resolucion' => $resolucion,'id' => -1];
-      else return ['resolucion' => $resolucion,'id' => 0];
-    }
-
-    //Si llegue aca es porque hay uno en vigencia, lo devuelvo para mostrarlo
-    $ae = AE\Autoexcluido::where('nro_dni',$dni)
-    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
-    ->orderBy('ae_estado.fecha_ae','desc')->first();
-    return ['resolucion' => $ae->resolucion,'id' => $ae->id_autoexcluido];
-  }
-
-  public function buscarAutoexcluido ($id) {
-    try {
-        $ae = AE\Autoexcluido::find($id);
-        if (!$ae) return ['error' => 'No encontrado'];
-        return ['autoexcluido' => $ae,
-                'es_primer_ae' => $ae->es_primer_ae,
-                'datos_contacto' => $ae->contacto,
-                'estado' => $ae->estado,
-                'encuesta' => $ae->encuesta,
-                'importacion' => $ae->importacion];
-    } catch (\Exception $e) {
-        return response()->json(['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()], 500);
-    }
-  }
-
-  public function mostrarArchivo ($id_importacion,$tipo_archivo) {
-    $imp = AE\ImportacionAE::where('id_importacion', '=', $id_importacion)->first();
-    $pathCons = realpath('../') . '/public/importacionesAutoexcluidos/';
-    if($id_importacion == 0 && $tipo_archivo == 'sin_foto') return response()->file(realpath('../') . '/public/img/img_user.jpg');
-    $paths = [
-      'foto1' => 'fotos', 'foto2' => 'fotos', 'scandni' => 'documentos', 'solicitud_ae' => 'solicitudes', 'solicitud_revocacion' => 'solicitudes',
-      'caratula' => 'solicitudes'
-    ];
-
-    $user = UsuarioController::getInstancia()->buscarUsuario(session('id_usuario'))['usuario'];
-    // Agrege en paths 'scandni' ya que ahora se guardan los documentos.
-    if($user->es_casino_ae){
-      $paths = [
-        'foto1' => 'fotos', 'foto2' => 'fotos', 'scandni' => 'documentos'
-      ];
-    }
-
-    $path = $pathCons;
-    if(array_key_exists($tipo_archivo,$paths)){
-      $path = $path . $paths[$tipo_archivo] . '/' . $imp->{$tipo_archivo};
-    }
-    if($pathCons != $path && file_exists($path)) return response()->file($path);
-    return "Archivo no encontrado o inaccesible";
-  }
-
   //@TODO: cuando se cree una nueva resolución vamos a tener que generar un MVC para archivos relacionados a la resolución
   //por ahora al ser 2 nomas, lo hardcodeamos
   public function mostrarFormulario ($tipo_formulario) {
@@ -1475,97 +1188,7 @@ class AutoexclusionController extends Controller
     : response($r->body)->header('Content-Type','text/plain');
   }
 
-  public function cambiarEstadoAE($id,$id_estado){//Usado en APIAEController
-    $usuario = UsuarioController::getInstancia()->quienSoy()['usuario'];
-    $ae = AE\Autoexcluido::find($id);
-
-    if(is_null($ae)) return $this->errorOut(['id_autoexcluido' => 'AE inexistente']);
-    
-    $estado = $ae->estado;
-    
-    $usuario_valido = $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
-    if(!$usuario_valido
-      || (!is_null($estado->id_casino) && !$usuario->usuarioTieneCasino($estado->id_casino))
-      || (!is_null($estado->id_plataforma) && !$usuario->tienePermiso('aym_ae_plataformas'))
-    ){
-      return $this->errorOut(['rol' => 'No puede realizar esa acción']);
-    }
-
-    
-    if($ae->estado_transicionable != $id_estado){
-      return $this->errorOut(['id_autoexcluido' => 'No puede cambiar a ese estado']);
-    }
-
-    if($estado->id_nombre_estado == $id_estado){
-      return $this->errorOut(['id_autoexcluido' => 'Ya se encuentra en ese estado']);
-    }
-    
-    if($id_estado == 4){//Fin. por AE
-      if($estado->resolucion == '983'){
-        $estado->fecha_revocacion_ae = date('Y-m-d');//Si es fin por AE guardo la fecha que lo pidio revocar.
-      }
-      else if($estado->resolucion == env('NOMBRE_NUEVA_RESOLUCION','494')){
-        return $this->errorOut(['id_autoexcluido' => 'No puede cambiar a ese estado bajo esta resolución']);
-      }
-      else{
-        return $this->errorOut(['id_autoexcluido' => 'Resolución desconocida, no puede cambiar a ese estado']);
-      }
-    }
-
-    $estado->id_nombre_estado = $id_estado;
-    $estado->ultima_actualizacion_estado = '1970-01-01';//Para forzar que se actualice en el proximo cron
-    $estado->save();
-    return 1;
-  }
-
-  public function actualizarVencidosRenovados(){
-      //solo es necesaria 1 actualizacion por dia, se filtran todos los que no fueron actualizados hoy
-  
-      //Se loopea mientras haya transiciones
-      //Esto ocurre porque (por ejemplo) un AE puede pasar a renovado y luego a vencido (si el sistema estuvo OFFLINE por mucho tiempo)
-      $actualizados = 0;
-      $hoy = date('Y-m-d');
-      return DB::transaction(function() use ($hoy,$actualizados){
-        //@SPEED: actualizo los vencidos (que son la mayoria) preventivamente ya que no cambian estado una vez vencidos
-        AE\EstadoAE::whereNull('deleted_at')
-        ->where(function($q) use ($hoy){
-            return $q->whereNull('ultima_actualizacion_estado')->orWhere('ultima_actualizacion_estado','<',$hoy);
-        })
-        ->where('id_nombre_estado',5)//Vencido
-        ->update([
-            'ultima_actualizacion_estado' => $hoy
-        ]);
-
-        do{
-            $actualizados = 0;
-            $estados = AE\EstadoAE::whereNull('deleted_at')
-            ->where(function($q) use ($hoy){
-                return $q->whereNull('ultima_actualizacion_estado')->orWhere('ultima_actualizacion_estado','<',$hoy);
-            })
-            ->take(1000)
-            ->get();
-
-            $actualizados = $estados->count();
-            foreach($estados as $e){
-                $ae = $e->ae;
-                $nuevo_estado = $ae->estado_transicionable;
-                //Renovado o Vencido
-                if(($nuevo_estado == 2 || $nuevo_estado == 5) && $nuevo_estado != $e->id_nombre_estado){
-                  $e->id_nombre_estado = $nuevo_estado;
-                  $e->ultima_actualizacion_estado = '1970-01-01';
-                }
-                else{
-                  $e->ultima_actualizacion_estado = $hoy;
-                }
-                $e->no_logear_update = true;//Esta flag se chequea en el observer para evitar cargarlo en la tabla de logs
-                $e->save();
-            }
-        }
-        while($actualizados > 0);
-      });
-  }
-
-private function errorsFailResponse($errors_all, $errors) {
+  private function errorsFailResponse($errors_all, $errors) {
     return response()->json([
       'message' => implode('<br>', array_map(function($errlist, $k) {
         // Ensure $errlist is an array before merging
@@ -1652,182 +1275,8 @@ private function errorsFailResponse($errors_all, $errors) {
       return response()->json(['message' => 'DESELIMINADO']);
     }
   }
-
-  private function errorOut($map){
-    return response()->json($map,422);
-  }
-
-  public function BDCSV(){
-    $timestamp = new \DateTimeImmutable();
-    $filename = 'ae_bd_'.$timestamp->format('Ymdhis');
-
-    if(!$csvfhandle = tmpfile()){//No necesito manejar el close() de un tmpfile
-      return response()->json(['error' => ['NO SE PUEDE CREAR EL ARCHIVO']],500);
-    }
-
-    $primer_ae = true;
-    $query = DB::table('ae_datos as ad')
-    ->selectRaw("ae.fecha_ae,ae.fecha_renovacion, ae.fecha_vencimiento, ae.fecha_revocacion_ae, ae.fecha_cierre_ae,ae.fecha_cierre_minima,ae.años_adicionales,ae.alcance_interjurisdiccional,
-    CASE 
-        WHEN ane.id_nombre_estado = 6 THEN 'Pendiente de val.'
-        WHEN ane.id_nombre_estado = 7 THEN 'Vigente'
-        ELSE ane.descripcion
-    END as estado,
-    ae.resolucion,
-    ad.nro_dni,ad.nombres,ad.apellido,ad.fecha_nacimiento,
-    s.codigo as sexo,
-    ad.telefono, ad.correo, ad.nombre_provincia, ad.nombre_localidad, ad.codigo_postal, ad.domicilio, ad.nro_domicilio")
-    ->join('ae_sexo as s','s.id_sexo','=','ad.id_sexo')
-    ->join('ae_estado as ae','ae.id_autoexcluido','=','ad.id_autoexcluido')
-    ->join('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
-    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at')->orderBy('ae.fecha_ae','desc')->chunk(1000,function($aes) use (&$csvfhandle,&$primer_ae){
-      $aes2 = json_decode(json_encode($aes), true);
-      foreach($aes2 as $ae){
-        //$aux = json_decode(json_encode($ae), true);
-        if($primer_ae){
-          //Agrego los nombres de las columnas
-          fputcsv($csvfhandle,array_keys($ae),";",'"',"\\");
-          $primer_ae = false;
-        }
-        fputcsv($csvfhandle,array_values($ae),";",'"',"\\");
-      }
-    });
     
-    $filepathcsv = stream_get_meta_data($csvfhandle)['uri'];
-    $md5 = md5_file($filepathcsv);
-    if($md5 === false){
-      return response()->json(['error' => ['NO SE PUEDE CREAR EL MD5']],500);
-    }
-    
-    $filenamezip = $filename.'.zip';
-    $filepathzip = tempnam('','');
-    $zip = new \ZipArchive();
-    if($zip->open($filepathzip,\ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true){
-      return response()->json(['error' => ['NO SE PUEDE CREAR EL ZIP']],500);
-    }
-    
-    $zip->addFromString($filename.'.md5',$md5);
-    $zip->addFile(stream_get_meta_data($csvfhandle)['uri'],$filename.'.csv');
-    $zip->close();
-        
-    $headers = [
-      "Content-type" => "application/zip",
-    ];
-    {
-      $this->_asegurarTablaLogsDescarga();
-      $AC = AuthenticationController::getInstancia();
-      
-      $id_usuario = $AC->obtenerIdUsuario();
-      $usuario    = \App\Usuario::withTrashed()->find($id_usuario);
-      $user_name  = $usuario? $usuario->user_name : null;
-      
-      $API_token    = $AC->obtenerAPIToken();
-      $id_api_token = $API_token? $API_token->id_api_token : null;
-      $token        = $API_token? $API_token->token : null;
-      $ip           = request()->ip() ?? null;
-      
-      $timestamp    = $timestamp->format('Y-m-d\TH:i:s.uP');
-      //@ATENCION!
-      //Cada vez que realizen un cambio a lo guardado, incrementar este número
-      $version = 3;
-      
-      DB::table('ae_bd_descargas')->insert([
-        'data' => json_encode(compact(
-          'id_usuario','user_name',
-          'id_api_token','token','ip',
-          'filenamezip','md5',
-          'timestamp','version'
-        ))
-      ]);
-    }
-    //tempnam no elimina automaticamente el archivo, pero se crea en /tmp
-    //pero si se reinician las pcs y queda algun archivo dando vueltas se elimina solo
-    return response()->download($filepathzip,$filenamezip,$headers)->deleteFileAfterSend(true);
-  }
-  
-  private function _asegurarTablaLogsDescarga(){
-    DB::statement('CREATE TABLE IF NOT EXISTS ae_bd_descargas (
-      id_ae_bd_descargas INT NOT NULL PRIMARY KEY AUTO_INCREMENT,
-      data TEXT NOT NULL
-    )');
-  }
-  
-  public function logsDescarga(Request $request){
-    $this->_asegurarTablaLogsDescarga();
-    return DB::table('ae_bd_descargas')->orderBy('id_ae_bd_descargas','desc')->get()->transform(function(&$l){
-      $decoded = json_decode($l->data,true);
-      if($decoded === null){
-        $l->invalid_json = 1;
-      }
-      else{
-        $l->data = $decoded;
-      }
-      return $l;
-    });
-  }
-
-  private function _asegurarTablaLogsCarga(){
-    DB::statement('CREATE TABLE IF NOT EXISTS ae_bd_cargas (
-      id_ae_bd_carga INT NOT NULL PRIMARY KEY AUTO_INCREMENT,
-      data TEXT NOT NULL,
-      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
-    )');
-  }
-
-  /**
-   * Registra quién cargó qué y cuándo. Espejo de los logs de descarga.
-   * $origen: 'importacion_masiva' | 'alta_individual' | 'adjunto'
-   * $extra:  datos propios de cada origen (archivo, dni, contadores, etc.)
-   * Nunca debe romper la operación que lo invoca: si el log falla, se avisa por Log::error.
-   */
-  private function _logearCarga($origen, array $extra = []){
-    try {
-      $this->_asegurarTablaLogsCarga();
-      $AC = AuthenticationController::getInstancia();
-
-      $id_usuario = $AC->obtenerIdUsuario();
-      $usuario    = \App\Usuario::withTrashed()->find($id_usuario);
-      $user_name  = $usuario? $usuario->user_name : null;
-
-      $API_token    = $AC->obtenerAPIToken();
-      $id_api_token = $API_token? $API_token->id_api_token : null;
-      $token        = $API_token? $API_token->token : null;
-      $ip           = request()->ip() ?? null;
-
-      $timestamp = \Carbon\Carbon::now()->format('Y-m-d\TH:i:s.uP');
-      $version   = self::VERSION_LOG_CARGA;
-
-      DB::table('ae_bd_cargas')->insert([
-        'data' => json_encode(array_merge(compact(
-          'origen','id_usuario','user_name',
-          'id_api_token','token','ip',
-          'timestamp','version'
-        ), $extra))
-      ]);
-    } catch (\Exception $e) {
-      Log::error("No se pudo registrar el log de carga ($origen): " . $e->getMessage());
-    }
-  }
-
-  public function logsCarga(Request $request){
-    $usuario = UsuarioController::getInstancia()->quienSoy()['usuario'];
-    if(is_null($usuario) || !$usuario->es_superusuario){
-      return response()->json(['error' => 'No tiene acceso'], 403);
-    }
-    $this->_asegurarTablaLogsCarga();
-    return DB::table('ae_bd_cargas')->orderBy('id_ae_bd_carga','desc')->get()->transform(function(&$l){
-      $decoded = json_decode($l->data,true);
-      if($decoded === null){
-        $l->invalid_json = 1;
-      }
-      else{
-        $l->data = $decoded;
-      }
-      return $l;
-    });
-  }
-    
-    public function importarMasivo(Request $request){
+  public function importarMasivo(Request $request){
         $user = UsuarioController::getInstancia()->buscarUsuario(session('id_usuario'))['usuario'];
         
         Validator::make($request->all(), [
@@ -2440,129 +1889,6 @@ private function errorsFailResponse($errors_all, $errors) {
     return response($r->body());
   }
 
-  /**
-   * Listado del padrón de autoexcluidos en JSON, para que lo consuman otros sistemas.
-   * Se expone como GET /api/AE/listado (routes/api.php, detrás del middleware check_API_token).
-   *
-   * Todos los parámetros son opcionales; sin ninguno devuelve el padrón completo paginado.
-   *   fecha_ae_desde / fecha_ae_hasta          filtran ae_estado.fecha_ae
-   *   fecha_cierre_desde / fecha_cierre_hasta  filtran ae_estado.fecha_cierre_ae
-   *   estado     nombres separados por coma, ej: Vigente,Vencido
-   *   page       default 1
-   *   page_size  entero 1..5000 (default 1000) o el literal 'all'
-   */
-  public function listado(Request $request){
-    $validator = Validator::make($request->all(), [
-      'fecha_ae_desde'     => 'nullable|date_format:Y-m-d',
-      'fecha_ae_hasta'     => 'nullable|date_format:Y-m-d',
-      'fecha_cierre_desde' => 'nullable|date_format:Y-m-d',
-      'fecha_cierre_hasta' => 'nullable|date_format:Y-m-d',
-      'estado'             => 'nullable|string|max:200',
-      'page'               => 'nullable|integer|min:1',
-    ], [
-      //El proyecto no tiene resources/lang, así que sin esto salen como 'validation.date_format'
-      'date_format' => 'La fecha tiene que estar en formato YYYY-MM-DD',
-      'integer'     => 'El valor tiene que ser un entero',
-      'min'         => 'El valor es menor al mínimo permitido',
-      'string'      => 'El valor tiene que ser texto',
-      'max'         => 'El valor supera el largo máximo',
-    ], self::$atributos)->after(function($validator){
-      //page_size admite un entero acotado o el literal 'all'; ninguna regla nativa cubre los dos.
-      $data = $validator->getData();
-      if(!isset($data['page_size']) || $data['page_size'] === '' || $data['page_size'] === 'all') return;
-      $es_entero = is_int($data['page_size']) || ctype_digit((string) $data['page_size']);
-      if(!$es_entero || (int) $data['page_size'] < 1 || (int) $data['page_size'] > 5000){
-        $validator->errors()->add('page_size','Tiene que ser un entero entre 1 y 5000, o "all"');
-      }
-    });
-
-    if($validator->errors()->any()) return $this->errorOut($validator->errors());
-
-    //Los estados 6 y 7 son los de la Res.983 y se muestran con el nombre del estado equivalente.
-    $estado_case = "CASE
-        WHEN ane.id_nombre_estado = 6 THEN 'Pendiente de val.'
-        WHEN ane.id_nombre_estado = 7 THEN 'Vigente'
-        ELSE ane.descripcion
-      END";
-
-    $query = DB::table('ae_datos as ad')
-    ->selectRaw("ad.nro_dni, ae.fecha_ae, ae.fecha_cierre_ae,
-    ad.nombre_localidad, ad.nombre_provincia, ad.codigo_postal,
-    {$estado_case} as estado")
-    ->join('ae_estado as ae','ae.id_autoexcluido','=','ad.id_autoexcluido')
-    ->join('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
-    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at');
-
-    $rangos = [
-      'fecha_ae_desde'     => ['ae.fecha_ae'       ,'>='],
-      'fecha_ae_hasta'     => ['ae.fecha_ae'       ,'<='],
-      'fecha_cierre_desde' => ['ae.fecha_cierre_ae','>='],
-      'fecha_cierre_hasta' => ['ae.fecha_cierre_ae','<='],
-    ];
-    foreach($rangos as $param => $columna_operador){
-      if(empty($request->{$param})) continue;
-      $query->where($columna_operador[0],$columna_operador[1],$request->{$param});
-    }
-
-    if(!empty($request->estado)){
-      //Ojo: el CASE de arriba renombra dos estados, así que el nombre que manda el sistema
-      //externo no coincide 1:1 con ae_nombre_estado.descripcion. Pedir 'Vigente' tiene que
-      //traer el id 1 y el 7. Resuelvo el mapa desde la tabla para no hardcodear ids acá.
-      $etiquetas = [];//minúscula => etiqueta tal cual se devuelve
-      $ids_por_etiqueta = [];
-      foreach(AE\NombreEstadoAutoexclusion::all() as $ne){
-        $etiqueta = $ne->id_nombre_estado == 6? 'Pendiente de val.'
-                  : ($ne->id_nombre_estado == 7? 'Vigente' : $ne->descripcion);
-        $clave = mb_strtolower(trim($etiqueta));
-        $etiquetas[$clave] = $etiqueta;
-        $ids_por_etiqueta[$clave][] = $ne->id_nombre_estado;
-      }
-
-      $ids = [];
-      foreach(explode(',',$request->estado) as $pedido){
-        $clave = mb_strtolower(trim($pedido));
-        if($clave === '') continue;
-        if(!isset($ids_por_etiqueta[$clave])){
-          return response()->json([
-            'estado'          => ['Estado desconocido: '.trim($pedido)],
-            'estados_validos' => array_values($etiquetas),
-          ],422);
-        }
-        $ids = array_merge($ids,$ids_por_etiqueta[$clave]);
-      }
-      if(!empty($ids)) $query->whereIn('ae.id_nombre_estado',array_unique($ids));
-    }
-
-    //id_autoexcluido desempata: sin eso dos páginas consecutivas pueden repetir o saltear filas,
-    //porque hay cientos de fechas de AE compartidas por varios autoexcluidos.
-    $query->orderBy('ae.fecha_ae','desc')->orderBy('ad.id_autoexcluido','desc');
-
-    $total = (clone $query)->count();
-
-    $page      = max(1,(int) ($request->page ?: 1));
-    $page_size = $request->page_size;
-    if($page_size === null || $page_size === '') $page_size = 1000;
-
-    if($page_size === 'all'){
-      $page        = 1;
-      $total_pages = 1;
-      $data        = $query->get();
-    }
-    else{
-      $page_size   = max(1,min(5000,(int) $page_size));
-      $total_pages = (int) ceil($total / $page_size);
-      $data        = $query->forPage($page,$page_size)->get();
-    }
-
-    return response()->json([
-      'total'       => $total,
-      'page'        => $page,
-      'page_size'   => $page_size,
-      'total_pages' => $total_pages,
-      'data'        => $data,
-    ]);
-  }
-
   private function apiError(CmsApiResponse $r, callable $map = null) : JsonResponse
   {
       Log::warning('API error', ['status' => $r->status, 'verified' => $r->verified, 'body' => $r->body]);
@@ -2593,7 +1919,8 @@ private function errorsFailResponse($errors_all, $errors) {
       'validation.max' => 'Supera la longitud maxima',
       'validation.exists' => 'No es un valor valido',
       'validation.in' => 'No es un valor valido',
-      'validation.email' => 'Tiene que ser un correo valido'
+      'validation.email' => 'Tiene que ser un correo valido',
+      'validation.imageBase64' => 'El formato esperado es JPEG, PNG, WebP o PDF'
     ];
     $new_errors = [];
     foreach($errors as $k => $kerrs){
