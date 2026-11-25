@@ -344,7 +344,10 @@ class AutoexclusionController extends Controller
       'estado' => 'estados'
     ];
     
-    $json = [];
+    $json = [
+      'deleted' => 0,
+    ];
+    
     $backend_to_frontend = [
       'nro_dni' => 'nro_dni',
       'estado_fecha' => 'fecha_ae',
@@ -470,12 +473,20 @@ class AutoexclusionController extends Controller
       $result = $this->_buscarAutoexcluidos($json, $page, $page_size, $user, null,array_keys($backend_to_frontend));
       if(!$result['ok']) return response()->json($result['error'],$result['code']);
       $result = $result['result'];
+      $data = [];
+      foreach($result['data'] as $ae){
+          $ae2 = [];
+          foreach($backend_to_frontend as $backend => $frontend){
+            $ae2[$frontend] = $ae[$backend] ?? null;
+          }
+          $data[] = $ae2;
+      }
       return response()->json([
         'total'       => $total,
         'page'        => $page,
         'page_size'   => $page_size,
         'total_pages' => $total_pages,
-        'data'        => $result['data']
+        'data'        => $data
       ],200);
     }
   }
