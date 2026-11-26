@@ -406,89 +406,96 @@ class AutoexclusionController extends Controller
       }
     }
 
-    //Obtengo el max per_page y total con una solicitud ridicula (cuando haya 4294967295*4294967295 AEs se rompe!)
-    $result = $this->_buscarAutoexcluidos($json, 4294967295, 4294967295, $user, null,array_keys($backend_to_frontend));
+    $result = $this->_buscarAutoexcluidos($json, 0, 1, $user, null,array_keys($backend_to_frontend));
     if(!$result['ok']) return response()->json($result['error'],$result['code']);
-
-    $MAX_PROCESS_RATE = (int) $result['result']['per_page']; 
     $total = (int) $result['result']['total'];
 
     if($request->page_size === 'all'){
       $page  = 1;
       $page_size = $total;
       $total_pages = $total > 0 ? 1 : 0;
-      $desde = 0;
     }
     else{
       $page      = max(1, (int) ($request->page ?? 1));
       $page_size = (int) ($request->page_size ?: 1000);
       $total_pages = (int) ceil($total / $page_size);
-      $desde     = ($page-1) * $page_size;
     }
+
+    $desde = ($page-1) * $page_size;
+    if ($desde >= $total) {
+        return response()->json([
+          'total' => $total, 
+          'page' => $page, 
+          'page_size' => $page_size,
+          'total_pages' => $total_pages,
+          'data_size' => 0,
+          'data' => []
+        ], 200);
+    }
+
+    $data_size = 0;
+    $data = [];
+    $MAX_PROCESS_RATE = 5000;
+    $map_for_front = function($ae) use ($backend_to_frontend){
+      $out = [];
+      foreach ($backend_to_frontend as $backend => $frontend) $out[$frontend] = $ae[$backend] ?? null;
+      return $out;
+    };
 
     if($page_size > $MAX_PROCESS_RATE){
       $hasta = min($desde + $page_size, $total) - 1;
 
-      $data = [];
-      $chunk = 0;
-      $result = $this->_buscarAutoexcluidos($json, $chunk + 1, $MAX_PROCESS_RATE, $user, null,array_keys($backend_to_frontend));
+      $chunk = (int) floor($desde / $MAX_PROCESS_RATE);
+      do{
+        //buscarAutoexcluidos es 1-indexed
+        $result = $this->_buscarAutoexcluidos($json, $chunk + 1, $MAX_PROCESS_RATE, $user, null,array_keys($backend_to_frontend));
+        if(!$result['ok']) return response()->json($result['error'],$result['code']);
 
-      if(!$result['ok']) return response()->json($result['error'],$result['code']);
+        $result = $result['result']['data'];
 
-      while($desde <= $hasta){
-        $rows = $result['result']['data'];
-        $base = $chunk * $MAX_PROCESS_RATE;
-        $from = max(0, $desde - $base);
-        $to   = min(count($rows) - 1, $hasta - $base);
+        $chunk_desde = $chunk * $MAX_PROCESS_RATE;
+        $chunk_hasta = count($result)-1+$chunk_desde;
 
-        for($i = $from; $i <= $to; $i++){
-          $ae = $rows[$i];
-          $ae2 = [];
-          foreach($backend_to_frontend as $backend => $frontend){
-            $ae2[$frontend] = $ae[$backend] ?? null;
-          }
-          $data[] = $ae2;
+        $it_desde = max($desde,$chunk_desde);//primera iteración  $desde es > $chunk_desde
+        $it_hasta = min($hasta,$chunk_hasta);//ultuma iteracion   $hasta < $chunk_hasta
+
+        $it_desde_rel = $it_desde - $chunk_desde;//_rel es relativo, para 0-indexar el result
+        $it_hasta_rel = $it_hasta - $chunk_desde;
+
+        for($idx = $it_desde_rel;$idx <= $it_hasta_rel;$idx++){
+          $data[] = $map_for_front($result[$idx]);
         }
 
-        // Done once this chunk reaches $hasta, or the backend returned a short (last) page
-        if(($base + $MAX_PROCESS_RATE - 1) >= $hasta || count($rows) < $MAX_PROCESS_RATE) break;
-
         $chunk++;
-        $result = $this->_buscarAutoexcluidos($json, $chunk + 1, $MAX_PROCESS_RATE, $user, null,array_keys($backend_to_frontend));
 
-        if(!$result['ok']) return response()->json($result['error'],$result['code']);
+        $data_size += $it_hasta_rel-$it_desde_rel+1;
+
+        if(count($result) < $MAX_PROCESS_RATE) break;
+
+        unset($result);
         gc_collect_cycles();
         gc_mem_caches();
       }
-
-      return response()->json([
-        'total'       => $total,
-        'page'        => $page,
-        'page_size'   => $page_size,
-        'total_pages' => $total_pages,
-        'data'        => $data
-      ],200);
+      while(($chunk * $MAX_PROCESS_RATE) <= $hasta);
     }
     else{
       $result = $this->_buscarAutoexcluidos($json, $page, $page_size, $user, null,array_keys($backend_to_frontend));
       if(!$result['ok']) return response()->json($result['error'],$result['code']);
       $result = $result['result'];
-      $data = [];
       foreach($result['data'] as $ae){
-          $ae2 = [];
-          foreach($backend_to_frontend as $backend => $frontend){
-            $ae2[$frontend] = $ae[$backend] ?? null;
-          }
-          $data[] = $ae2;
+        $data[] = $map_for_front($ae);
       }
-      return response()->json([
-        'total'       => $total,
-        'page'        => $page,
-        'page_size'   => $page_size,
-        'total_pages' => $total_pages,
-        'data'        => $data
-      ],200);
+      $data_size = count($result['data']);
     }
+
+    return response()->json([
+      'total'       => $total,
+      'page'        => $page,
+      'page_size'   => $page_size,
+      'total_pages' => $total_pages,
+      'data_size'   => $data_size,
+      'data'        => $data
+    ],200);
   }
 
   public function obtenerConHistorial(Request $request){
