@@ -19,6 +19,7 @@ $(document).ready(function(){
   };
 
   $("#dtpFechaAutoexclusionEstado").datetimepicker(input_fecha_iso);
+  $("#dtpFechaRevocacion").datetimepicker(input_fecha_iso);
   $("#dtpFechaNacimiento").datetimepicker(input_fecha_iso);
   $("#fecha_nacimiento,#fecha_autoexclusion").off("focus keydown keyup"); //Saco los evento de DTP que genera problemas si quiero chequear
   $('[data-js-setear-plataforma]').each(function(){
@@ -482,22 +483,57 @@ function cargarLocalidadesVinculo() {
 }
 
 //función para actualizar fechas
-$("#fecha_autoexlusion,#años_adicionales").change(function () {
+$("#id_casino,#fecha_autoexlusion,#fecha_revocacion_ae,#años_adicionales").change(function () {
+  ocultarErrorValidacion($('#modalAgregarAE .form-control'));
+
   const iso = function(f){
     if(f === null) return '';
     const mes = f.getMonth()+1;
     const dia = f.getDate();
     return f.getFullYear() + (mes<10?'-0':'-') + mes + (dia<10?'-0':'-') + dia;
   }
+
   const fecha_autoexclusion = validarDTP($('#dtpFechaAutoexclusionEstado'));
   if(fecha_autoexclusion == null){
-    $("#fecha_renovacion,#fecha_vencimiento_periodo,#fecha_cierre_definitivo" ).val("");
+    $("#fecha_renovacion,#fecha_vencimiento_periodo,#fecha_revocacion_ae,#fecha_cierre_definitivo" ).val("");
     return;
   }
+
+  let fecha_revocacion_ae = validarDTP($('#dtpFechaRevocacion'),false);
+  if(fecha_revocacion_ae == null){
+    $('#fecha_revocacion_ae').val('');
+  }
+  fecha_revocacion_ae = $('#fecha_revocacion_ae').val();
+  
 
   let qs = '?';
   qs+=encodeURIComponent('años_adicionales')+'='+encodeURIComponent($('#años_adicionales').val());
   qs+='&'+encodeURIComponent('alcance_interjurisdiccional')+'='+encodeURIComponent($('#alcance_interjurisdiccional').val());
+
+  const tipo_operador = $('#id_casino option:selected').attr('data-tipo');
+  const val_operador = $('#id_casino option:selected').val();
+  let id_operador = null;
+  switch(tipo_operador){
+    case 'casino':{
+      id_operador = parseInt(val_operador);
+    }break;
+    case 'plataforma':{
+      id_operador = -parseInt(val_operador);
+    }break;
+    case 'plataforma_aadd':{
+      id_operador = -parseInt(val_operador);
+    }break;
+    case 'plataforma_esp':{
+      id_operador = -parseInt(val_operador);
+    }break;
+    default:{
+      mostrarErrorValidacion($('#id_casino'),'Seleccionar un casino',true);
+      return;
+    }break;
+  }
+
+  qs+='&'+encodeURIComponent('id_operador')+'='+encodeURIComponent(id_operador ?? '');
+  qs+='&'+encodeURIComponent('fecha_revocacion_ae')+'='+encodeURIComponent(fecha_revocacion_ae ?? '');
 
   $.ajax({
     url: 'autoexclusion/generarEstado/' 
@@ -507,29 +543,41 @@ $("#fecha_autoexlusion,#años_adicionales").change(function () {
     type: 'GET',
     success: function(data){
       $('#resolucion').val(data?.resolucion ?? '');
-      $('#primer_ae').val((!!data?.primer_ae)? 1 : 0);
+      $('#primer_ae').val((data?.primer_ae === undefined || data.primer_ae === null || data.primer_ae === '')? '' : data.primer_ae);
       $("#fecha_renovacion" ).val(data?.fechas?.fecha_renovacion ?? '');
+      $('#fecha_revocacion_ae').val(data?.fechas?.fecha_revocacion_ae ?? '');
+      $('#es_autoexclusion').val((data?.es_autoexclusion ?? null) !== null? data.es_autoexclusion : '');
       $("#fecha_vencimiento_periodo" ).val(data?.fechas?.fecha_vencimiento  ?? '');
       $('#fecha_cierre_definitivo').val(data?.fechas?.fecha_cierre_ae ?? '');
       $('#fecha_cierre_minima').val(data?.fechas?.fecha_cierre_minima ?? '').parent().css("opacity", "0");
       $('#años_adicionales').val(data?.fechas?.años_adicionales ?? '').parent().css("opacity", "0");
       $('#alcance_interjurisdiccional').val(data?.alcance_interjurisdiccional ?? '').parent().css('opacity',"0");
+      $('#fecha_cierre_definitivo').parent().css("opacity","");
       if(data?.resolucion == NOMBRE_NUEVA_RESOLUCION){
         $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
         $("#fecha_renovacion").parent().css("opacity", "0");
+        $('#fecha_revocacion_ae').parent().parent().css("opacity","0");
         $('#fecha_cierre_minima').parent().css("opacity", "");
         $('#años_adicionales').parent().css("opacity", "");
         $('#alcance_interjurisdiccional').parent().css('opacity',"");
       }
-      else if(data?.resolucion == '983' && (!!data?.primer_ae)){
+      else if(data?.resolucion == '983'){
         if(!!data?.primer_ae){
           $("#fecha_vencimiento_periodo").parent().css("opacity", "");
+          $('#fecha_revocacion_ae').parent().parent().css("opacity","");
           $("#fecha_renovacion").parent().css("opacity", "");
         }
         else{
           $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
+          $('#fecha_revocacion_ae').parent().parent().css("opacity","0");
           $("#fecha_renovacion").parent().css("opacity", "0");
         }
+      }
+      else if(data.resolucion == 'EXCLUSIÓN'){
+        $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
+        $("#fecha_renovacion").parent().css("opacity", "0");
+        $('#fecha_cierre_definitivo').parent().css("opacity","0");
+        $('#fecha_revocacion_ae').parent().parent().css("opacity","");
       }
       else{
         throw 'Resolucion '+data?.resolucion+' sin implementar';
@@ -652,7 +700,7 @@ $("#nro_dni").change(function () {
   $("#dtpFechaNacimiento").data("datetimepicker").setDate(fecha);
 });
 
-function validarFechaIso(fecha) {
+function validarFechaIso(fecha,validar_hoy = true) {
   const fecha_regexp_iterator = fecha.matchAll(
     /[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}/g
   );
@@ -666,20 +714,20 @@ function validarFechaIso(fecha) {
     d = parseInt(f[2]);
   const date = new Date(to_iso(d, m, y));
   const hoy = new Date();
-  if (date == "Invalid Date" || y <= 1900 || date >= hoy) {
+  if (date == "Invalid Date" || y <= 1900 || (validar_hoy && date >= hoy)) {
     return { err: 1, msg: "Valor inválido" };
   }
   return { err: 0, date: new Date(to_iso(d, m, y)) };
 }
 
-function validarDTP(dtp) {
+function validarDTP(dtp,validar_hoy = true) {
   const input = dtp.find("input");
   ocultarErrorValidacion(input);
   const fecha = input.val();
   //el change() de mas abajo triggerea un change() que hace que se llame de vuelta
   //escapo la recursion asi...
   if (fecha == null || fecha.length == 0) return;
-  const err_ret = validarFechaIso(fecha);
+  const err_ret = validarFechaIso(fecha,validar_hoy);
   if (err_ret.err != 0) {
     dtp.data("datetimepicker").reset(); //triggerea change()!
     setTimeout(function () {
@@ -731,13 +779,17 @@ function validarDNI() {
           if(data['resolucion'] == NOMBRE_NUEVA_RESOLUCION){
             $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
             $("#fecha_renovacion").parent().css("opacity", "0");
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "0");
             $('#fecha_cierre_minima').parent().css("opacity", "");
             $('#años_adicionales').parent().css("opacity", "");
             $('#alcance_interjurisdiccional').parent().css('opacity',"");
+            $('#fecha_cierre_definitivo').parent().css("opacity","");
           }
           else if(data['resolucion'] == '983'){
             $("#fecha_vencimiento_periodo").parent().css("opacity", "");
             $("#fecha_renovacion").parent().css("opacity", "");
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "");
+            $('#fecha_cierre_definitivo').parent().css("opacity","");
             $('#fecha_cierre_minima').parent().css("opacity", "0");
             $('#años_adicionales').parent().css("opacity", "0");
             $('#alcance_interjurisdiccional').parent().css('opacity',"0");
@@ -749,18 +801,23 @@ function validarDNI() {
           $("#id_estado").val($("#id_estado option:first").val());
           $('#resolucion').val(data['resolucion']);
           $('#primer_ae').val(1);
+          $('#es_autoexclusion').val(1);
         } else if (data['id']  < 0) {
           //El AE es cargable pero ya tuvo uno, le escondo las fechas de renovacion/vencimiento
           if(data['resolucion'] == NOMBRE_NUEVA_RESOLUCION){
             $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
             $("#fecha_renovacion").parent().css("opacity", "0");
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "0");
             $('#fecha_cierre_minima').parent().css("opacity", "");
+            $('#fecha_cierre_definitivo').parent().css("opacity","");
             $('#años_adicionales').parent().css("opacity", "");
             $('#alcance_interjurisdiccional').parent().css('opacity',"");
           }
           else if(data['resolucion'] == '983'){
+            $('#fecha_cierre_definitivo').parent().css("opacity","");
             $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
             $("#fecha_renovacion").parent().css("opacity", "0");
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "0");
             $('#fecha_cierre_minima').parent().css("opacity", "0");
             $('#años_adicionales').parent().css("opacity", "0");
             $('#alcance_interjurisdiccional').parent().css('opacity',"0");
@@ -772,6 +829,7 @@ function validarDNI() {
           $("#id_estado").val($("#id_estado option:first").val());
           $('#resolucion').val(data['resolucion']);
           $('#primer_ae').val(0);
+          $('#es_autoexclusion').val(1);
         }
       }
       else {
@@ -825,7 +883,10 @@ function validarDNI() {
         $('#primer_ae').val(data.es_primer_ae? 1 : 0);
 
         $("#fecha_autoexlusion").val(data.estado.fecha_ae);
+        $('#fecha_cierre_definitivo').parent().css("opacity","");
         $("#fecha_cierre_definitivo").val(data.estado.fecha_cierre_ae);
+
+        $('#es_autoexclusion').val(data?.estado?.es_autoexclusion ?? '');
 
         if(data.estado.resolucion == NOMBRE_NUEVA_RESOLUCION){
           $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
@@ -852,13 +913,37 @@ function validarDNI() {
             $("#fecha_renovacion").parent().css("opacity", "");
             $("#fecha_vencimiento_periodo").val(data.estado.fecha_vencimiento);
             $("#fecha_renovacion").val(data.estado.fecha_renovacion);
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "");
+            $("#fecha_revocacion_ae").val(data.estado.fecha_revocacion_ae);
           }
           else{
             $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
             $("#fecha_renovacion").parent().css("opacity", "0");
             $("#fecha_vencimiento_periodo").val("");
             $("#fecha_renovacion").val("");
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "0");
+            $("#fecha_revocacion_ae").val("");
           }
+        }
+        else if(data.estado.resolucion == 'EXCLUSIÓN'){
+          $('#fecha_cierre_minima').parent().css("opacity", "0");
+          $('#fecha_cierre_minima').val('');
+          $('#años_adicionales').parent().css("opacity", "0");
+          $('#años_adicionales').val('');
+
+          $('#alcance_interjurisdiccional').parent().css('opacity',"0");
+          $('#alcance_interjurisdiccional').val('');
+
+          $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
+          $("#fecha_vencimiento_periodo").val('');
+
+          $("#fecha_renovacion").parent().css("opacity", "0");
+          $("#fecha_renovacion").val('');
+
+          $("#fecha_revocacion_ae").parent().parent().css("opacity", "");
+          $("#fecha_revocacion_ae").val(data.estado.fecha_revocacion_ae);
+
+          $('#fecha_cierre_definitivo').parent().css("opacity","0");
         }
         else{
           throw 'Error: Resolución desconocida: ' + data.estado.resolucion;
@@ -1236,6 +1321,7 @@ $("#btn-guardar").click(function (e) {
     id_nombre_estado: $("#id_estado").val(),
     fecha_ae: $("#fecha_autoexlusion").val(),
     fecha_vencimiento: $("#fecha_vencimiento_periodo").val(),
+    fecha_revocacion_ae: $("#fecha_revocacion_ae").val(),
     fecha_renovacion: $("#fecha_renovacion").val(),
     fecha_cierre_ae: $("#fecha_cierre_definitivo").val(),
     fecha_cierre_minima: $('#fecha_cierre_minima').val(),
@@ -1255,7 +1341,7 @@ $("#btn-guardar").click(function (e) {
     else if(op.is('[data-tipo="plataforma_aadd"]')){
       ae_estado.id_plataforma = -op.val();
     }
-    else if(op.is('[data-tipo="dgcyb"]')){
+    else if(op.is('[data-tipo="plataforma_esp"]')){
       ae_estado.id_plataforma = -op.val();
     }
     else{

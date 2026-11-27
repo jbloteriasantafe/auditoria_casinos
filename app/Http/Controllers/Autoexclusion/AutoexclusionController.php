@@ -32,11 +32,6 @@ class AutoexclusionController extends Controller
 
     //Se incrementa cuando cambia lo que se guarda en ae_bd_cargas.data (igual que en las descargas).
     const VERSION_LOG_CARGA = 1;
-    //DGCyB (Dirección General de Casinos y Bingos) como origen del AE. No es casino ni plataforma real:
-    //usa la columna id_plataforma con un id fijo fuera de los rangos de `plataforma` (1..) y de las
-    //deportivas (1001..). No tiene tabla; el nombre se resuelve en el COALESCE de buscarAutoexcluidos().
-    const ID_PLATAFORMA_DGCYB = 2001;
-    const NOMBRE_DGCYB = 'DGCyB';
 
     private static $atributos = [];
 
@@ -46,6 +41,24 @@ class AutoexclusionController extends Controller
           self::$instance = new AutoexclusionController($actualizar);
       }
       return self::$instance;
+    }
+
+    //No es casino ni plataforma real:
+    //usa la columna id_plataforma con un id fijo fuera de los rangos de `plataforma` (1..) y de las
+    //deportivas (1001..). No tiene tabla.
+    public function plataformas_especiales_sql(){
+      return '(
+        SELECT 2001 as id_plataforma,"DGCyB" as nombre,"DGCyB" as codigo
+        UNION ALL
+        SELECT 2002 as id_plataforma,"Orden Judicial" as nombre,"OrdJud" as codigo
+      )';
+    }
+
+    public function plataformas_especiales(){
+      static $mem = null;
+      $mem = $mem ?? 
+        DB::table(DB::raw($this->plataformas_especiales_sql().' as plataformas_especiales'))->get()->keyBy('id_plataforma');
+      return $mem;
     }
 
     public function __construct($actualizar = true){//Actualizar estados antes de cada request
@@ -82,7 +95,7 @@ class AutoexclusionController extends Controller
                                           //Sólo se usan para la carga masiva y para poder buscar/mostrar lo importado.
                                           'plataformas_deportivas' => NotasUnificadasController::obtenerPlataformasDeportivas(),
                                           'plataformas_usuario' => $plataformas_usuario,
-                                          'dgcyb' => (object)['id_plataforma' => self::ID_PLATAFORMA_DGCYB, 'nombre' => self::NOMBRE_DGCYB],
+                                          'plataformas_especiales' => $this->plataformas_especiales(),
                                           'usuario' => $usuario,
                                           'frecuencias' => AE\FrecuenciaAsistenciaAE::all(),
                                           'estados_autoexclusion' => $estados_autoexclusion,
@@ -111,12 +124,12 @@ class AutoexclusionController extends Controller
   private function existePlataforma($id_plataforma){
     return !is_null(Plataforma::find($id_plataforma))
         || NotasUnificadasController::esPlataformaDeportiva($id_plataforma)
-        || $id_plataforma == self::ID_PLATAFORMA_DGCYB;
+        || $this->plataformas_especiales()->has($id_plataforma);
   }
 
   //DGCyB lo maneja cualquiera que cargue/modifique AEs; el resto de las plataformas exige aym_ae_plataformas
   private function puedeAccederPlataforma($user,$id_plataforma){
-    if($id_plataforma == self::ID_PLATAFORMA_DGCYB){
+    if($this->plataformas_especiales()->has($id_plataforma)){
       return $user->tienePermiso('agregar_ae') || $user->tienePermiso('modificar_ae') || $user->tienePermiso('aym_ae_plataformas');
     }
     return $user->tienePermiso('aym_ae_plataformas');
@@ -199,8 +212,9 @@ class AutoexclusionController extends Controller
                    IF(ae_estado.papel_destruido_id_usuario IS NULL,NULL,(SELECT u2.nombre from usuario as u2 where u2.id_usuario = ae_estado.papel_destruido_id_usuario)) as papel_destruido_nombre_usuario,
                    ae_estado.papel_destruido_datetime,
                    ae_estado.resolucion,
+                   ae_estado.es_autoexclusion,
                    ae_nombre_estado.descripcion as desc_estado,
-                   COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,IF(ae_estado.id_plataforma = '.self::ID_PLATAFORMA_DGCYB.',"'.self::NOMBRE_DGCYB.'",NULL),ae_estado.id_casino,ae_estado.id_plataforma) as casino_plataforma,
+                   COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,plat_especial.nombre,ae_estado.id_casino,ae_estado.id_plataforma) as casino_plataforma,
                    ae_importacion.foto1,ae_importacion.foto2,ae_importacion.scandni,
                    ae_importacion.solicitud_ae,ae_importacion.solicitud_revocacion,ae_importacion.caratula')
       ->join('ae_estado'         , 'ae_datos.id_autoexcluido' , '=' , 'ae_estado.id_autoexcluido')
@@ -210,6 +224,7 @@ class AutoexclusionController extends Controller
       ->leftjoin('plataforma','ae_estado.id_plataforma','=','plataforma.id_plataforma')
       //Las plataformas de apuestas deportivas comparten la columna id_plataforma pero viven en otra tabla
       ->leftjoin('plataformas_apuestas_deportivas as plat_deportiva','ae_estado.id_plataforma','=','plat_deportiva.id_plataforma')
+      ->leftJoin(DB::raw($this->plataformas_especiales_sql().' as plat_especial'),'ae_estado.id_plataforma','=','plat_especial.id_plataforma')
       ->whereNull('ae_datos.deleted_at')->whereNull('ae_estado.deleted_at')
       ->when($sort_by,function($query) use ($sort_by){
         return $query->orderBy($sort_by['columna'],$sort_by['orden']);
@@ -264,6 +279,7 @@ class AutoexclusionController extends Controller
       //La existencia se chequea abajo con existePlataforma().
       'ae_estado.id_plataforma'     => 'nullable|integer',
       'ae_estado.fecha_ae'          => 'required|date',
+      'ae_estado.fecha_revocacion_ae'          => 'nullable|date',
       'ae_estado.años_adicionales'  => 'nullable|integer|min:0',
       'ae_estado.alcance_interjurisdiccional'  => 'nullable|integer|in:1,0',
       'hace_encuesta'                         => 'required|boolean',
@@ -345,7 +361,9 @@ class AutoexclusionController extends Controller
       {
         $aes = AE\Autoexcluido::where('nro_dni','=', $data['ae_datos']['nro_dni'])->get();
         foreach($aes as $ae){
-          $e = $ae->estado;
+          $e = $ae->estado()->where('es_autoexclusion',1)->first();
+          if($e === null) continue;
+
           $vencido = $e->id_nombre_estado == 4 || $e->id_nombre_estado == 5 || $ae->estado_transicionable == 5;
           $todos_vencidos = $vencido && $todos_vencidos;
           if(!$todos_vencidos) break;
@@ -356,7 +374,8 @@ class AutoexclusionController extends Controller
         $validator->errors()->add('ae_datos.nro_dni', 'Ya existe un autoexcluido vigente con ese DNI.');
       }
 
-      if($this->resolucion_por_fecha($data['ae_estado']['fecha_ae']) == env('NOMBRE_NUEVA_RESOLUCION','494')){
+      $resolucion = $this->resolucion($data['ae_estado']['fecha_ae'],$data['ae_estado']['id_casino'] ?? $data['ae_estado']['id_plataforma'] ?? null);
+      if($resolucion == env('NOMBRE_NUEVA_RESOLUCION','494')){
         if(!isset($data['ae_estado']['años_adicionales'])){
           $validator->errors()->add('ae_estado.años_adicionales', 'El valor es requerido');
         }
@@ -431,7 +450,7 @@ class AutoexclusionController extends Controller
     return ['nuevo' => $esNuevo];
   }
 
-  public function generarFechas($fecha_ae,$resolucion,$primer_ae,int $años_adicionales){//Usado en APIAEController
+  public function generarFechas($fecha_ae,$resolucion,$primer_ae,int $años_adicionales,$fecha_revocacion_ae){//Usado en APIAEController
     $date_ae = date_create_from_format('Y-m-d',$fecha_ae);
     $ret = new \stdClass();
     // @BUG? (definir bien los limites): Si quiero ser compatible
@@ -440,12 +459,19 @@ class AutoexclusionController extends Controller
       $ret->fecha_renovacion    = (clone $date_ae)->modify('+149 day')->format('Y-m-d');
       $ret->fecha_vencimiento   = (clone $date_ae)->modify('+179 day')->format('Y-m-d');
       $ret->fecha_cierre_ae     = (clone $date_ae)->modify('+364 day')->format('Y-m-d');
+      if($primer_ae === true || $primer_ae === 1){
+        $ret->fecha_revocacion_ae = $fecha_revocacion_ae;
+      }
+      else{
+        $ret->fecha_revocacion_ae = null;
+      }
       $ret->años_adicionales    = null;
       $ret->fecha_cierre_minima = null;
     }
     else if ($resolucion == env('NOMBRE_NUEVA_RESOLUCION','494')){
       $ret->fecha_renovacion    = null;
       $ret->fecha_vencimiento   = null;
+      $ret->fecha_revocacion_ae = null;
 
       $fecha_cierre_minima = (clone $date_ae)->modify('+364 day');
       $ret->fecha_cierre_minima = $fecha_cierre_minima->format('Y-m-d');
@@ -466,6 +492,21 @@ class AutoexclusionController extends Controller
 
       $ret->fecha_cierre_ae = $fecha_cierre_ae->format('Y-m-d');
     }
+    else if($resolucion == 'EXCLUSIÓN'){
+      $ret->fecha_renovacion = null;
+      $ret->fecha_vencimiento = null;
+      
+      $ret->años_adicionales = null;
+      $ret->fecha_cierre_minima = null;
+      if($fecha_revocacion_ae === null || empty($fecha_revocacion_ae)){
+        $ret->fecha_cierre_ae = '9999-12-31';
+        $ret->fecha_revocacion_ae = null;
+      }
+      else{
+        $ret->fecha_revocacion_ae = $fecha_revocacion_ae;
+        $ret->fecha_cierre_ae =  date('Y-m-d', strtotime($fecha_revocacion_ae . ' -1 day'));
+      }
+    }
     else{
       throw new \Exception("Resolucion $resolucion sin implementar");
     }
@@ -482,21 +523,49 @@ class AutoexclusionController extends Controller
     if(isset($request->alcance_interjurisdiccional) && ctype_digit($request->alcance_interjurisdiccional)){
       $alcance_interjurisdiccional = intval($request->alcance_interjurisdiccional);
     }
-    
-    $ae = AE\Autoexcluido::where('nro_dni',$dni)
-    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
-    ->where('ae_estado.fecha_ae','<=',$fecha_ae)
-    ->orderBy('ae_estado.fecha_ae','desc')
-    ->first();
-    $resolucion = $this->resolucion_por_fecha($fecha_ae);
+
+    $id_operador = null;
+    if(isset($request->id_operador) && ctype_digit($request->id_operador)){
+      $id_operador = $request->id_operador;
+    }
+
+    $fecha_revocacion_ae = null;
+    if(isset($request->fecha_revocacion_ae) && preg_match('/^\d{4}-\d{2}-\d{2}$/',trim($request->fecha_revocacion_ae))){
+      $fecha_revocacion_ae = trim($request->fecha_revocacion_ae);
+    }
+
+    $id_nombre_estado = null;
+    if(isset($request->id_nombre_estado)){
+      $id_nombre_estado = intval($request->id_nombre_estado);
+    }
+    if(in_array($id_nombre_estado,[3,6])){
+      $id_nombre_estado = 3;
+    }
+    if(in_array($id_nombre_estado,[1,7])){
+      $id_nombre_estado = 1;
+    }
+
+    $resolucion = $this->resolucion($fecha_ae,$id_operador);
+    $es_autoexclusion = ($resolucion == 'EXCLUSIÓN')? 0 : 1;
+
     if($resolucion == '983'){
       $años_adicionales = 0;
     }
     if($alcance_interjurisdiccional !== null){
       $alcance_interjurisdiccional = !!$alcance_interjurisdiccional;
     }
-    $primer_ae = $ae === null || $ae->es_primer_ae;
-    $fechas = (array) $this->generarFechas($fecha_ae,$resolucion,$primer_ae,$años_adicionales);
+
+    $ae = AE\Autoexcluido::where('nro_dni',$dni)
+    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
+    ->where('ae_estado.fecha_ae','<=',$fecha_ae)
+    ->where('ae_estado.es_autoexclusion',1)
+    ->orderBy('ae_estado.fecha_ae','desc')
+    ->first();
+    
+    $primer_ae = $es_autoexclusion? ($ae === null || $ae->es_primer_ae) : null;
+
+    $fechas = (array) $this->generarFechas($fecha_ae,$resolucion,$primer_ae,$años_adicionales,$fecha_revocacion_ae);
+
     $alcance_interjurisdiccional = $alcance_interjurisdiccional === null? 
       ''
     : (
@@ -505,8 +574,9 @@ class AutoexclusionController extends Controller
 
     return [
       'resolucion' => $resolucion,
+      'es_autoexclusion' => $es_autoexclusion,
       'fechas' => $fechas,
-      'primer_ae' => $primer_ae,
+      'primer_ae' => $primer_ae !== null? ($primer_ae? 1 : 0) : null,
       'alcance_interjurisdiccional' => $alcance_interjurisdiccional
     ];
   }
@@ -520,21 +590,25 @@ class AutoexclusionController extends Controller
 
     $estado->id_nombre_estado = $ae_estado['id_nombre_estado'];
     $estado->fecha_ae = $ae_estado['fecha_ae'];
-    $estado->resolucion = $this->resolucion_por_fecha($estado->fecha_ae);
     $estado->id_casino = $ae_estado['id_casino'] ?? null;
     $estado->id_plataforma = $ae_estado['id_plataforma'] ?? null;
+
+    $estado->resolucion = $this->resolucion($estado->fecha_ae,$estado->id_casino ?? $estado->id_plataforma ?? null);
+    $estado->es_autoexclusion = 1;
+    
     $estado->años_adicionales = $ae_estado['años_adicionales'] ?? 0;
     $estado->alcance_interjurisdiccional = $ae_estado['alcance_interjurisdiccional'] ?? null;
-    $fs = $this->generarFechas($estado->fecha_ae,$estado->resolucion,$ae->es_primer_ae,$estado->años_adicionales);
+    $fs = $this->generarFechas($estado->fecha_ae,$estado->resolucion,$ae->es_autoexclusion? $ae->es_primer_ae : null,$estado->años_adicionales,$ae_estado['fecha_revocacion_ae'] ?? null);
     $estado->fecha_vencimiento = $fs->fecha_vencimiento;
     $estado->fecha_renovacion  = $fs->fecha_renovacion;
     $estado->fecha_cierre_ae   = $fs->fecha_cierre_ae;
-    $estado->fecha_revocacion_ae = null;
+    $estado->fecha_revocacion_ae = $fs->fecha_revocacion_ae;
     $estado->fecha_cierre_minima = $fs->fecha_cierre_minima;
     $estado->años_adicionales = $fs->años_adicionales;
     $estado->ultima_actualizacion_estado = '1970-01-01';
 
     if($estado->resolucion == '983'){
+      $estado->es_autoexclusion = 1;
       //@IMPORTANTE: que cuando se finalize este seteado en algo la fecha de revocacion, para en un futuro saber si finalizo
       if($estado->id_nombre_estado == 4){//Fin por AE
         if(!empty($ae_estado['fecha_revocacion_ae'])){
@@ -558,6 +632,21 @@ class AutoexclusionController extends Controller
       else{
         $estado->fecha_revocacion_ae = null;
       }
+    }
+    else if($estado->resolucion == env('NOMBRE_NUEVA_RESOLUCION','494') ){
+      
+    }
+    else if($estado->resolucion == 'EXCLUSIÓN'){
+      if($ae_estado['id_nombre_estado'] == 3){//Pendiente de validación
+        $estado->id_nombre_estado = 3;
+      }
+      else{
+        $estado->id_nombre_estado = 1;//Vigente, cualquier cosa, pasa a vencido en la proxima actualización
+      }
+      $estado->es_autoexclusion = 0;
+    }
+    else{
+      throw new \RuntimeException('Resolucion sin implementar: '.$estado->resolucion);
     }
 
     $estado->save();
@@ -661,10 +750,27 @@ class AutoexclusionController extends Controller
     return $fecha > env('FECHA_FIN_R983','2026-09-09')? env('NOMBRE_NUEVA_RESOLUCION','494') : '983'; 
   }
 
+  public function resolucion($fecha,$id_operador){
+    $pesp = $this->plataformas_especiales()->get($id_operador,null);
+    if($pesp === null){
+      return $this->resolucion_por_fecha($fecha);
+    }
+    else if($pesp->nombre == 'DGCyB'){
+      return $this->resolucion_por_fecha($fecha);
+    }
+    else if($pesp->nombre == 'Orden Judicial'){
+      return 'EXCLUSIÓN';
+    }
+    else{
+      throw new \RuntimeException('Plataforma especial sin implementar: '.$pesp->nombre);
+    }
+  }
+
   public function existeAutoexcluido($dni,$date = null){//Usado en APIAEController
     $date = $date ?? date('Y-m-d');
     $aes = AE\Autoexcluido::where('nro_dni',$dni)
     ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
+    ->where('ae_estado.es_autoexclusion',1)//Saco las exclusiones forzosas, no se tienen que contar como AE
     ->where('ae_estado.fecha_ae','<=',$date)
     ->get();
 
@@ -687,6 +793,7 @@ class AutoexclusionController extends Controller
     //Si llegue aca es porque hay uno en vigencia, lo devuelvo para mostrarlo
     $ae = AE\Autoexcluido::where('nro_dni',$dni)
     ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
+    ->where('ae_estado.es_autoexclusion',1)//Saco las exclusiones forzosas, no se tienen que contar como AE
     ->orderBy('ae_estado.fecha_ae','desc')->first();
     return ['resolucion' => $ae->resolucion,'id' => $ae->id_autoexcluido];
   }
@@ -826,6 +933,17 @@ class AutoexclusionController extends Controller
 
       return $dompdf->stream("solicitud_autoexclusion_" . date('Y-m-d') . ".pdf", Array('Attachment'=>0));
     }
+    else if($datos_estado['resolucion'] == 'EXCLUSIÓN'){
+      if($autoexcluido->importacion && $autoexcluido->importacion->solicitud_ae){
+        return $this->mostrarArchivo($autoexcluido->importacion->id_importacion,'solicitud_ae');
+      }
+      else {
+        return '<p>SIN SOLICITUD DE EXCLUSIÓN</p><p><b>¡ADJUNTARLA!</b></p>';
+      }
+    }
+    else{
+      throw new \RuntimeException('Unreachable resolucion: '.$datos_estado['resolucion']);
+    }
   }
 
   public function generarConstanciaReingreso($id){
@@ -841,6 +959,15 @@ class AutoexclusionController extends Controller
     //Si revoco, le permitimos entrar a partir de la fecha del vencimiento
     if(!is_null($ae->estado->fecha_revocacion_ae)){
       $datos['fecha_cierre_definitivo'] = date('d/m/Y',strtotime($ae->estado->fecha_vencimiento));
+    }
+
+    if(!$ae->estado->es_autoexclusion){
+      if($ae->importacion->solicitud_revocacion !== null){
+        return $this->mostrarArchivo($ae->importacion->id_importacion,'solicitud_revocacion');
+      }
+      else{
+        return '<p>EXCLUSIÓN FINALIZADA</p><p><b>¡ADJUNTAR REVOCACIÓN</b></p>';
+      }
     }
 
     $view = View::make('Autoexclusion.planillaConstanciaReingreso', compact('datos'));
@@ -992,8 +1119,8 @@ class AutoexclusionController extends Controller
       return response()->json(['error' => ['NO SE PUEDE CREAR EL ARCHIVO']],500);
     }
 
-    $primer_ae = true;
-    $query = DB::table('ae_datos as ad')
+    $insertar_header = true;
+    DB::table('ae_datos as ad')
     ->selectRaw("ae.fecha_ae,ae.fecha_renovacion, ae.fecha_vencimiento, ae.fecha_revocacion_ae, ae.fecha_cierre_ae,ae.fecha_cierre_minima,ae.años_adicionales,ae.alcance_interjurisdiccional,
     CASE 
         WHEN ane.id_nombre_estado = 6 THEN 'Pendiente de val.'
@@ -1001,20 +1128,21 @@ class AutoexclusionController extends Controller
         ELSE ane.descripcion
     END as estado,
     ae.resolucion,
+    ae.es_autoexclusion,
     ad.nro_dni,ad.nombres,ad.apellido,ad.fecha_nacimiento,
     s.codigo as sexo,
     ad.telefono, ad.correo, ad.nombre_provincia, ad.nombre_localidad, ad.codigo_postal, ad.domicilio, ad.nro_domicilio")
     ->join('ae_sexo as s','s.id_sexo','=','ad.id_sexo')
     ->join('ae_estado as ae','ae.id_autoexcluido','=','ad.id_autoexcluido')
     ->join('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
-    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at')->orderBy('ae.fecha_ae','desc')->chunk(1000,function($aes) use (&$csvfhandle,&$primer_ae){
+    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at')->orderBy('ae.fecha_ae','desc')->chunk(1000,function($aes) use (&$csvfhandle,&$insertar_header){
       $aes2 = json_decode(json_encode($aes), true);
       foreach($aes2 as $ae){
         //$aux = json_decode(json_encode($ae), true);
-        if($primer_ae){
+        if($insertar_header){
           //Agrego los nombres de las columnas
           fputcsv($csvfhandle,array_keys($ae),";",'"',"\\");
-          $primer_ae = false;
+          $insertar_header = false;
         }
         fputcsv($csvfhandle,array_values($ae),";",'"',"\\");
       }
@@ -1502,6 +1630,9 @@ class AutoexclusionController extends Controller
                      foreach($existentes_ae as $ae_hist) {
                          //Solo debería haber un ae_estado por autoexcluido, ademas al hacerlo por Model limpiamos los que estan deleteados
                          $latest_state = AE\EstadoAE::where('id_autoexcluido', $ae_hist->id_autoexcluido)
+                         ->where('es_autoexclusion',1)//Saco las exclusiones forzosas, no se tienen que contar como AE
+                         ->whereNull('deleted_at')
+                         ->orderBy('id_estado','desc')
                          ->first();
 
                          if ($latest_state) {
@@ -1709,9 +1840,16 @@ class AutoexclusionController extends Controller
     ], [], self::$atributos)->after(function($validator) use ($user,&$ae_estado){
       if($validator->errors()->any()) return;
       $id = $validator->getData()['id_autoexcluido'];
-      $ae_estado = AE\Autoexcluido::find($id)->estado;
+      $ae_estado = AE\EstadoAE::where('id_autoexcluido',$id)
+      ->where('es_autoexclusion',1)//Saco las exclusiones forzosas, no se tienen que contar como AE
+      ->whereNull('deleted_at')
+      ->first();
+
+      if($ae_estado === null){
+        return $validator->errors()->add('id_autoexcluido', 'No existe autoexclusión');
+      }
+
       $id_casino = $ae_estado->id_casino;
-      $id_plataforma = $ae_estado->id_plataforma;
         
       if(!$user->es_superusuario && !$user->es_administrador)
         return $validator->errors()->add('privilegios', 'No tiene acceso');

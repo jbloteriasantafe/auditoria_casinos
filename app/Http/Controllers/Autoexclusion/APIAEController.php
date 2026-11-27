@@ -438,7 +438,7 @@ class APIAEController extends Controller
         }
 
         $encuesta = $autoexcluido->encuesta;
-        $es_primer_ae = $autoexcluido->es_primer_ae;
+        $es_primer_ae = $estado->es_primer_ae;
         
         if (is_null($encuesta)) {
           $encuesta = array(

@@ -16,7 +16,7 @@ $puede_subir_archivos = $puede_agregar;
 //por plataforma_tiene_casino como las online: se muestran todas o ninguna según el permiso.
 $plats_deportivas_alta = $usuario->tienePermiso('aym_ae_plataformas')? $plataformas_deportivas : [];
 //DGCyB (id_plataforma fijo) lo puede cargar cualquiera que cargue AEs, no exige aym_ae_plataformas
-$puede_alta_dgcyb = $usuario->es_superusuario || $usuario->tienePermiso('agregar_ae') || $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
+$puede_alta_plataformas_especiales = $usuario->es_superusuario || $usuario->tienePermiso('agregar_ae') || $usuario->tienePermiso('modificar_ae') || $usuario->tienePermiso('aym_ae_plataformas');
 $NOMBRE_NUEVA_RESOLUCION = env('NOMBRE_NUEVA_RESOLUCION','494');
 $FECHA_FIN_R983 = env('FECHA_FIN_R983','2026-09-09')
 ?>
@@ -258,7 +258,9 @@ input[required], select[required]{
         @foreach ($plataformas_deportivas as $p)
         <option value="" data-id_plataforma="{{$p->id_plataforma}}">{{$p->nombre}}</option>
         @endforeach
-        <option value="" data-id_plataforma="{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+        @foreach ($plataformas_especiales as $p)
+        <option value="" data-id_plataforma="{{$p->id_plataforma}}">{{$p->nombre}}</option>
+        @endforeach
       </select>
       <select name="plataforma" id="selectEscondidoPlataforma" class="form-control" style="display: none;">
         <option value=""></option>
@@ -268,7 +270,9 @@ input[required], select[required]{
         @foreach ($plataformas_deportivas as $p)
         <option value="{{$p->id_plataforma}}">{{$p->nombre}}</option>
         @endforeach
-        <option value="{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+        @foreach ($plataformas_especiales as $p)
+        <option value="{{$p->id_plataforma}}">{{$p->nombre}}</option>
+        @endforeach
       </select>
     </div>
   </div>
@@ -589,14 +593,23 @@ input[required], select[required]{
                   <div class="page">
                     <div class="step3">
                       <div class="col-lg-12">
-                        <div class="col-lg-6">
+                        <div class="col-lg-4">
                           <h5>Resolucion</h5>
                           <input id="resolucion" type="text" class="form-control"  placeholder="" value="" required readonly>
                         </div>
-                        <div class="col-lg-6">
+                        <div class="col-lg-4">
                           <h5>Primera Autoexclusión</h5>
                           <select id="primer_ae" class="form-control" required readonly>
+                            <option value="">N/A</option>
                             <option value="1">SI</option>
+                            <option value="0">NO</option>
+                          </select>
+                        </div>
+                        <div class="col-lg-4">
+                          <h5>Exclusión Propia</h5>
+                          <select id="es_autoexclusion" class="form-control" required readonly>
+                            <option value="">---</option>
+                            <option value="1">SÍ</option>
                             <option value="0">NO</option>
                           </select>
                         </div>
@@ -612,10 +625,12 @@ input[required], select[required]{
                           <option data-tipo="plataforma" id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                           @endforeach
                           @foreach ($plats_deportivas_alta as $p)
-                          <option data-tipo="plataforma_aadd"  id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                          <option data-tipo="plataforma_aadd" id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                           @endforeach
-                          @if($puede_alta_dgcyb)
-                          <option data-tipo="dgcyb" id="-{{$dgcyb->id_plataforma}}" value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+                          @if($puede_alta_plataformas_especiales)
+                          @foreach ($plataformas_especiales as $p)
+                          <option data-tipo="plataforma_esp" id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                          @endforeach
                           @endif
                         </select>
                       </div>
@@ -644,6 +659,22 @@ input[required], select[required]{
                           <span id="input-calendar" class="input-group-addon" style="cursor:pointer;"><i class="fa fa-calendar"></i></span>
                         </div>
                       </div>
+                      <div class="col-lg-12">
+                        <h5>FECHA REVOCACION</h5>
+                        <div class="input-group date" id="dtpFechaRevocacion" data-date-format="yyyy-mm-dd" data-link-format="yyyy-mm-dd">
+                          <input style="text-align: center;" type="text" class="form-control" placeholder="Fecha de revocación" id="fecha_revocacion_ae" autocomplete="off" data-original-title="" title="" required>
+                          <span id="input-times" class="input-group-addon" style="border-left:none;cursor:pointer;"><i class="fa fa-times"></i></span>
+                          <span id="input-calendar" class="input-group-addon" style="cursor:pointer;"><i class="fa fa-calendar"></i></span>
+                        </div>
+                      </div>
+                      <div class="col-lg-6">
+                        <h5>PERMITIR RENOVACIÓN DESDE</h5>
+                        <input id="fecha_renovacion" type="text" class="form-control" placeholder="" value="" disabled="" required>
+                      </div>
+                      <div class="col-lg-6">
+                        <h5>VENCIMIENTO 1° PERIODO</h5>
+                        <input id="fecha_vencimiento_periodo"type="text" class="form-control"  placeholder="" value="" disabled="" required>
+                      </div>
                       <div class="col-lg-6">
                         <h5>FECHA CIERRE MINIMA</h5>
                         <input id="fecha_cierre_minima" type="text" class="form-control"  placeholder="" value="" disabled="" required>
@@ -651,14 +682,6 @@ input[required], select[required]{
                       <div class="col-lg-6">
                         <h5>AÑOS ADICIONALES</h5>
                         <input id="años_adicionales" type="number" class="form-control"  placeholder="" value="" required>
-                      </div>
-                      <div class="col-lg-6">
-                        <h5>VENCIMIENTO 1° PERIODO</h5>
-                        <input id="fecha_vencimiento_periodo"type="text" class="form-control"  placeholder="" value="" disabled="" required>
-                      </div>
-                      <div class="col-lg-6">
-                        <h5>PERMITIR RENOVACIÓN DESDE</h5>
-                        <input id="fecha_renovacion" type="text" class="form-control" placeholder="" value="" disabled="" required>
                       </div>
                       <div class="col-lg-12">
                         <h5>FECHA CIERRE DEFINITIVO</h5>
@@ -1012,7 +1035,9 @@ input[required], select[required]{
                     @foreach ($plataformas_deportivas as $p)
                     <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                     @endforeach
-                    <option id="-{{$dgcyb->id_plataforma}}" value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+                    @foreach ($plataformas_especiales as $p)
+                    <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                    @endforeach
                   </select>
                 </div>
                 <div class="col-lg-6">
@@ -1340,8 +1365,10 @@ input[required], select[required]{
                           @foreach ($plats_deportivas_alta as $p)
                           <option value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                           @endforeach
-                          @if($puede_alta_dgcyb)
-                          <option value="-{{$dgcyb->id_plataforma}}">{{$dgcyb->nombre}}</option>
+                          @if($puede_alta_plataformas_especiales)
+                          @foreach ($plataformas_especiales as $p)
+                          <option value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                          @endforeach
                           @endif
                     </select>
                 </div>
@@ -1473,7 +1500,7 @@ const NOMBRE_NUEVA_RESOLUCION = "{!! env('NOMBRE_NUEVA_RESOLUCION','494') !!}";
 </script>
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 
-<script src="/js/Autoexclusion/index.js?14" type="module"  charset="utf-8"></script>
+<script src="/js/Autoexclusion/index.js?15" type="module"  charset="utf-8"></script>
 <!-- JS file -->
 <script src="/js/Autoexclusion/EasyAutocomplete/jquery.easy-autocomplete.min.js"></script>
 <!-- CSS file -->

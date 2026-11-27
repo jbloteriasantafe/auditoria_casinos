@@ -15,6 +15,7 @@ use App\Autoexclusion\ContactoAE;
 use App\Autoexclusion\EstadoAE;
 use App\Autoexclusion\Encuesta;
 use App\Autoexclusion\ImportacionAE;
+use App\Http\Controllers\NotasUnificadasController;
 
 use Illuminate\Support\Facades\DB;
 
@@ -33,6 +34,13 @@ class GaleriaImagenesAutoexcluidosController extends Controller
       if($actualizar) AutoexclusionController::getInstancia(false)->actualizarVencidosRenovados();
     }
 
+    private function plataformas_especiales(){
+      return AutoexclusionController::getInstancia(false)->plataformas_especiales();
+    }
+    private function plataformas_especiales_sql(){
+      return AutoexclusionController::getInstancia(false)->plataformas_especiales_sql();
+    }
+
     public function todo($dni = null){
       UsuarioController::getInstancia()->agregarSeccionReciente('Galería Autoexcluidos' , 'galeriaImagenesAutoexcluidos');
       $juegos =  DB::table('ae_juego_preferido')->get();
@@ -41,11 +49,16 @@ class GaleriaImagenesAutoexcluidosController extends Controller
       $casinos = DB::table('casino')->get();
       $plataformas = DB::table('plataforma')->get();
       $estados_autoexclusion = DB::table('ae_nombre_estado')->get();
+
+      $plataformas_deportivas = NotasUnificadasController::obtenerPlataformasDeportivas();
+      $plataformas_especiales = $this->plataformas_especiales();
       
       return view('Autoexclusion.galeriaImagenesAutoexcluidos', ['juegos' => $juegos,
                                                                 'ocupaciones' => $ocupaciones,
                                                                 'casinos' => $casinos,
                                                                 'plataformas' => $plataformas,
+                                                                'plataformas_deportivas' => $plataformas_deportivas,
+                                                                'plataformas_especiales' => $plataformas_especiales,
                                                                 'frecuencias' => $frecuencias,
                                                                 'estados_autoexclusion' => $estados_autoexclusion,
                                                                 'dni' => $dni
@@ -53,7 +66,7 @@ class GaleriaImagenesAutoexcluidosController extends Controller
     }
 
     public function getPathsFotosAutoexcluidos (Request $request) {
-      $reglas = Array();
+      $reglas = [];
 
       if(!empty($request->nombres)){
         $reglas[]=['ae_datos.nombres','LIKE', '%' . $request->nombres . '%'];
@@ -119,11 +132,13 @@ class GaleriaImagenesAutoexcluidosController extends Controller
     public function getDatosUnAutoexcluido ($nro_dni) {
       $resultado = DB::table('ae_datos')
         ->select('ae_datos.*', 'ae_estado.*', 'ae_nombre_estado.descripcion as estado')
-        ->selectRaw('IFNULL(casino.nombre,plataforma.nombre) as casino_plataforma')
+        ->selectRaw('COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,plat_especial.nombre,ae_estado.id_casino,ae_estado.id_plataforma) as casino_plataforma')
         ->join('ae_estado' , 'ae_datos.id_autoexcluido' , '=' , 'ae_estado.id_autoexcluido')
         ->join('ae_nombre_estado', 'ae_nombre_estado.id_nombre_estado', '=', 'ae_estado.id_nombre_estado')
         ->leftjoin('casino','ae_estado.id_casino','=','casino.id_casino')
         ->leftjoin('plataforma','ae_estado.id_plataforma','=','plataforma.id_plataforma')
+        ->leftjoin('plataformas_apuestas_deportivas as plat_deportiva','ae_estado.id_plataforma','=','plat_deportiva.id_plataforma')
+        ->leftJoin(DB::raw($this->plataformas_especiales_sql().' as plat_especial'),'ae_estado.id_plataforma','=','plat_especial.id_plataforma')
         ->where('ae_datos.nro_dni', '=', $nro_dni)
         ->whereNull('ae_datos.deleted_at')->whereNull('ae_estado.deleted_at')
         ->orderBy('ae_datos.id_autoexcluido','desc')

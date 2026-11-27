@@ -122,6 +122,7 @@ function clickImagenGaleria(nro_dni,link,nombre,tipo_archivo){
         document.getElementById("casino_plataforma").innerHTML = res.casino_plataforma;
         //Si apareciera un id nuevo, caigo en la descripción de la BD antes que dejarlo vacío
         document.getElementById("estado").innerHTML = ESTADOS_AE[res.id_nombre_estado] || res.estado;
+        document.getElementById("es_autoexclusion").innerHTML = res.es_autoexclusion? 'AUTOEXCLUIDO' : 'EXCLUSIÓN FORZOSA';
         document.getElementById("fecha_ae").innerHTML = res.fecha_ae;
         document.getElementById("vencimiento").innerHTML = res.fecha_vencimiento;
         document.getElementById("fecha_revocacion").innerHTML = res.fecha_revocacion_ae;

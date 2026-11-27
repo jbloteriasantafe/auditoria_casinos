@@ -97,6 +97,12 @@ background-color: #4CAF50;
                                 @foreach ($plataformas as $p)
                                   <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
                                 @endforeach
+                                @foreach ($plataformas_deportivas as $p)
+                                  <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                                @endforeach
+                                @foreach ($plataformas_especiales as $p)
+                                  <option id="-{{$p->id_plataforma}}" value="-{{$p->id_plataforma}}">{{$p->nombre}}</option>
+                                @endforeach
                             </select>
                         </div>
                       </div><br>
@@ -151,6 +157,9 @@ background-color: #4CAF50;
                       <div class="panel-body">
                         <div class="row">
                           <div class="col-lg-12">
+                            <div>
+                              <h5 id="es_autoexclusion" style="display:inline-block">&nbsp;</h5>
+                            </div>
                             <h5 style="display:inline-block">APELLIDO </h5>
                             <span id="apellido" style="margin-top:8px; margin-left: 15px;"></span><br>
                             <h5 style="display:inline-block">NOMBRES </h5>
