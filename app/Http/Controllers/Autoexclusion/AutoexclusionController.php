@@ -1128,7 +1128,6 @@ class AutoexclusionController extends Controller
         ELSE ane.descripcion
     END as estado,
     ae.resolucion,
-    ae.es_autoexclusion,
     ad.nro_dni,ad.nombres,ad.apellido,ad.fecha_nacimiento,
     s.codigo as sexo,
     ad.telefono, ad.correo, ad.nombre_provincia, ad.nombre_localidad, ad.codigo_postal, ad.domicilio, ad.nro_domicilio")

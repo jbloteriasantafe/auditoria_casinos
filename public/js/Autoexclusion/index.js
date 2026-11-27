@@ -880,7 +880,7 @@ function validarDNI() {
         }
 
         $('#resolucion').val(data.estado.resolucion);
-        $('#primer_ae').val(data.es_primer_ae? 1 : 0);
+        $('#primer_ae').val(data.es_primer_ae === null? '' : (data.es_primer_ae? 1 : 0));
 
         $("#fecha_autoexlusion").val(data.estado.fecha_ae);
         $('#fecha_cierre_definitivo').parent().css("opacity","");
