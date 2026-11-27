@@ -99,6 +99,13 @@ input[required], select[required]{
 .bloque-azul .badge    { background-color:#0288d1; }
 .bloque-amarillo .badge{ background-color:#f9a825; }
 .bloque-rojo .badge    { background-color:#c62828; }
+
+select[readonly]  {
+  pointer-events: none;
+}
+select[disabled]  {
+  pointer-events: none;
+}
 </style>
 @endsection
 
@@ -470,6 +477,13 @@ input[required], select[required]{
                       <h5>NÚMERO DE DOCUMENTO</h5>
                       <input id="nro_dni" type="text" class="form-control"  placeholder="" value="" required>
                     </div>
+                    <div class="col-lg-3">
+                      <h5>ES:</h5>
+                      <select id="es_autoexclusion" class="form-control" value="1" required>
+                        <option default selected value="1">AUTOEXCLUSIÓN</option>
+                        <option value="0">EXCLUSIÓN</option>
+                      </select>
+                    </div>
                   </div>
                   <div class="page">
                     <div class="col-lg-12">
@@ -602,14 +616,6 @@ input[required], select[required]{
                           <select id="primer_ae" class="form-control" required readonly>
                             <option value="">N/A</option>
                             <option value="1">SI</option>
-                            <option value="0">NO</option>
-                          </select>
-                        </div>
-                        <div class="col-lg-4">
-                          <h5>Exclusión Propia</h5>
-                          <select id="es_autoexclusion" class="form-control" required readonly>
-                            <option value="">---</option>
-                            <option value="1">SÍ</option>
                             <option value="0">NO</option>
                           </select>
                         </div>
@@ -1500,7 +1506,7 @@ const NOMBRE_NUEVA_RESOLUCION = "{!! env('NOMBRE_NUEVA_RESOLUCION','494') !!}";
 </script>
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 
-<script src="/js/Autoexclusion/index.js?16" type="module"  charset="utf-8"></script>
+<script src="/js/Autoexclusion/index.js?17" type="module"  charset="utf-8"></script>
 <!-- JS file -->
 <script src="/js/Autoexclusion/EasyAutocomplete/jquery.easy-autocomplete.min.js"></script>
 <!-- CSS file -->

@@ -282,6 +282,7 @@ class AutoexclusionController extends Controller
       'ae_estado.fecha_revocacion_ae'          => 'nullable|date',
       'ae_estado.años_adicionales'  => 'nullable|integer|min:0',
       'ae_estado.alcance_interjurisdiccional'  => 'nullable|integer|in:1,0',
+      'ae_estado.es_autoexclusion'  => 'required|integer|in:1,0',
       'hace_encuesta'                         => 'required|boolean',
       'ae_encuesta.id_juego_preferido'        => 'nullable|integer|exists:ae_juego_preferido,id_juego_preferido',
       'ae_encuesta.id_frecuencia_asistencia'  => 'nullable|integer|exists:ae_frecuencia_asistencia,id_frecuencia',
@@ -370,7 +371,7 @@ class AutoexclusionController extends Controller
         }
       }
       //Si es para crear uno nuevo y ya hay uno vigente, error
-      if(is_null($id_ae) && !$todos_vencidos){
+      if(is_null($id_ae) && !$todos_vencidos && $data['ae_estado']['es_autoexclusion']){
         $validator->errors()->add('ae_datos.nro_dni', 'Ya existe un autoexcluido vigente con ese DNI.');
       }
 
@@ -594,7 +595,7 @@ class AutoexclusionController extends Controller
     $estado->id_plataforma = $ae_estado['id_plataforma'] ?? null;
 
     $estado->resolucion = $this->resolucion($estado->fecha_ae,$estado->id_casino ?? $estado->id_plataforma ?? null);
-    $estado->es_autoexclusion = 1;
+    $estado->es_autoexclusion = $ae_estado['es_autoexclusion'] ?? 1;
     
     $estado->años_adicionales = $ae_estado['años_adicionales'] ?? 0;
     $estado->alcance_interjurisdiccional = $ae_estado['alcance_interjurisdiccional'] ?? null;
@@ -634,7 +635,7 @@ class AutoexclusionController extends Controller
       }
     }
     else if($estado->resolucion == env('NOMBRE_NUEVA_RESOLUCION','494') ){
-      
+      $estado->es_autoexclusion = 1;
     }
     else if($estado->resolucion == 'EXCLUSIÓN'){
       if($ae_estado['id_nombre_estado'] == 3){//Pendiente de validación
@@ -767,6 +768,11 @@ class AutoexclusionController extends Controller
   }
 
   public function existeAutoexcluido($dni,$date = null){//Usado en APIAEController
+    $es_autoexclusion = request()->es_autoexclusion ?? 1;
+    if($es_autoexclusion == 0){
+      return ['resolucion' => 'EXCLUSIÓN','id' => 0];
+    }
+
     $date = $date ?? date('Y-m-d');
     $aes = AE\Autoexcluido::where('nro_dni',$dni)
     ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')

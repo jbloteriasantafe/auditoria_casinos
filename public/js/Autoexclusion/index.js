@@ -232,6 +232,7 @@ function modalAgregarEditarAE(dni, id_autoexcluido = null) {
   $("#modalAgregarAE .modal-title").text("| AGREGAR AUTOEXCLUIDO");
   $("#modalAgregarAE").attr("modo", "agregar");
   $("#modalAgregarAE").attr("id-autoexcluido", -1);
+  $('#es_autoexclusion').val(1).removeAttr('readonly');
   $("#id_estado_civil").val(6); //No contesta
   $("#id_capacitacion").val(6); //No contesta
   $("#id_ocupacion").val(12); //No contesta
@@ -239,13 +240,35 @@ function modalAgregarEditarAE(dni, id_autoexcluido = null) {
     $("#modalAgregarAE .modal-title").text("| EDITAR AUTOEXCLUIDO");
     $("#modalAgregarAE").attr("modo", "editar");
     $("#modalAgregarAE").attr("id-autoexcluido", id_autoexcluido);
+    $('#es_autoexclusion').hide();
     setTimeout(function () {
       $("#btn-next").click();
+      $('#es_autoexclusion').show();
     }, 250);
   }
   //muestra modal
   $("#modalAgregarAE").modal("show");
 }
+
+$('#es_autoexclusion').change(function(e){
+  const val = parseInt($(e.currentTarget).val());
+  const orden_judicial_val = $('#id_casino option').filter(function(_,o){
+    return $(o).text().trim().toLowerCase() == "orden judicial";
+  }).eq(0).val();
+  $('#id_casino option').removeAttr('disabled');
+  if(val === 0){
+    $('#id_casino').val(orden_judicial_val);
+    $(`#id_casino option[value!="${orden_judicial_val}"]`).attr('disabled',true);
+  }
+  else if(val === 1){
+    $('#id_casino').val('');
+    $(`#id_casino option[value="${orden_judicial_val}"]`).attr('disabled',true);
+  }
+  else{
+    throw 'Valor ES AUTOEXCLUSION invalido: '+$(e.currentTarget).val();
+  }
+});
+
 //Botón agregar nuevo AE
 $("#btn-agregar-ae").click(function (e) {
   e.preventDefault();
@@ -752,14 +775,31 @@ function validarDNI() {
     );
     return 0;
   }
+
+  const es_autoexclusion = parseInt($('#es_autoexclusion').change().val());
+  if(isNaN(es_autoexclusion) || (es_autoexclusion !== 0 && es_autoexclusion !== 1)){
+    mostrarErrorValidacion(
+      $("es_autoexclusion"),
+      "Valor invalido",
+      false
+    );
+    return 0;
+  }
+
   let valid = 1;
   //si existe dni, precargo el formulario con los datos
-  let url = "/autoexclusion/existeAutoexcluido/" + $("#nro_dni").val();
+  let url = "/autoexclusion/existeAutoexcluido/" + $("#nro_dni").val() + '?es_autoexclusion='+es_autoexclusion;
+
   if ($("#modalAgregarAE").attr("modo") == "editar") {
     url =
       "/autoexclusion/buscarAutoexcluido/" +
       $("#modalAgregarAE").attr("id-autoexcluido");
+    $('#es_autoexclusion').attr('readonly',true);
   }
+  else{
+    $('#es_autoexclusion').removeAttr('readonly');
+  }
+
   $.ajax({
     url: url,
     async: false,
@@ -772,7 +812,7 @@ function validarDNI() {
           mensajeError("Autoexcluido ya cargado y en vigencia");
           valid = 0;
           setTimeout(function () {
-            mostrarAutoexcluido(data);
+            mostrarAutoexcluido(data['id']);
           }, 500);
         } else if (data['id']  == "0") {
           //AE nuevo, muestro las fechas de renovacion/vencimiento si es 983
@@ -784,6 +824,8 @@ function validarDNI() {
             $('#años_adicionales').parent().css("opacity", "");
             $('#alcance_interjurisdiccional').parent().css('opacity',"");
             $('#fecha_cierre_definitivo').parent().css("opacity","");
+            $('#es_autoexclusion').val(1);
+            $('#primer_ae').val(1);
           }
           else if(data['resolucion'] == '983'){
             $("#fecha_vencimiento_periodo").parent().css("opacity", "");
@@ -793,15 +835,26 @@ function validarDNI() {
             $('#fecha_cierre_minima').parent().css("opacity", "0");
             $('#años_adicionales').parent().css("opacity", "0");
             $('#alcance_interjurisdiccional').parent().css('opacity',"0");
+            $('#es_autoexclusion').val(1);
+            $('#primer_ae').val(1);
+          }
+          else if(data['resolucion'] == 'EXCLUSIÓN'){
+            $("#fecha_revocacion_ae").parent().parent().css("opacity", "");
+            $('#fecha_cierre_definitivo').parent().css("opacity","");
+            $("#fecha_vencimiento_periodo").parent().css("opacity", "0");
+            $("#fecha_renovacion").parent().css("opacity", "0");
+            $('#fecha_cierre_minima').parent().css("opacity", "0");
+            $('#años_adicionales').parent().css("opacity", "0");
+            $('#alcance_interjurisdiccional').parent().css('opacity',"0");
+            $('#es_autoexclusion').val(0);
+            $('#primer_ae').val('');
           }
           else{
             throw 'Error: Resolución desconocida: ' + data['resolucion'];
           }
 
           $("#id_estado").val($("#id_estado option:first").val());
-          $('#resolucion').val(data['resolucion']);
-          $('#primer_ae').val(1);
-          $('#es_autoexclusion').val(1);
+          $('#resolucion').val(data['resolucion']);          
         } else if (data['id']  < 0) {
           //El AE es cargable pero ya tuvo uno, le escondo las fechas de renovacion/vencimiento
           if(data['resolucion'] == NOMBRE_NUEVA_RESOLUCION){
@@ -1328,7 +1381,8 @@ $("#btn-guardar").click(function (e) {
     años_adicionales: $('#años_adicionales').val(),
     alcance_interjurisdiccional: $('#alcance_interjurisdiccional').val(),
     resolucion: $('#resolucion').val(),
-    primer_ae: $('#primer_ae').val()
+    primer_ae: $('#primer_ae').val(),
+    es_autoexclusion: $('#es_autoexclusion').val()
   };
   {
     const op = $('#id_casino option:selected');
