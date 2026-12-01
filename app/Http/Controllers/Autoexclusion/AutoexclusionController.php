@@ -31,7 +31,7 @@ class AutoexclusionController extends Controller
     const ANIO_MINIMO_FECHA_AE = 2010;
 
     //Se incrementa cuando cambia lo que se guarda en ae_bd_cargas.data (igual que en las descargas).
-    const VERSION_LOG_CARGA = 1;
+    const VERSION_LOG_CARGA = 2;//v2: masivo guarda inicio/ids/errores, alta_individual guarda id_autoexcluido, nuevo origen 'api'
 
     private static $atributos = [];
 
@@ -387,7 +387,8 @@ class AutoexclusionController extends Controller
     })->validate();
     
     $esNuevo = false;
-    DB::transaction(function() use($request, &$esNuevo, $user){
+    $id_ae_log = null;
+    DB::transaction(function() use($request, &$esNuevo, $user, &$id_ae_log){
       $ae_datos = $request['ae_datos'];
       $ae = null;
       if(is_null($ae_datos['id_autoexcluido'])){
@@ -439,9 +440,11 @@ class AutoexclusionController extends Controller
         }
       }
       $this->subirImportacionArchivos($ae,$request['ae_importacion']);
+      $id_ae_log = $ae->id_autoexcluido;
     });
 
     $this->_logearCarga('alta_individual', [
+      'id_autoexcluido' => $id_ae_log,
       'nro_dni'       => $request['ae_datos']['nro_dni'] ?? null,
       'id_casino'     => $request['ae_estado']['id_casino'] ?? null,
       'id_plataforma' => $request['ae_estado']['id_plataforma'] ?? null,
@@ -1240,7 +1243,7 @@ class AutoexclusionController extends Controller
    * $extra:  datos propios de cada origen (archivo, dni, contadores, etc.)
    * Nunca debe romper la operación que lo invoca: si el log falla, se avisa por Log::error.
    */
-  private function _logearCarga($origen, array $extra = []){
+  public function _logearCarga($origen, array $extra = []){//Usado en APIAEController
     try {
       $this->_asegurarTablaLogsCarga();
       $AC = AuthenticationController::getInstancia();
@@ -1257,16 +1260,46 @@ class AutoexclusionController extends Controller
       $timestamp = \Carbon\Carbon::now()->format('Y-m-d\TH:i:s.uP');
       $version   = self::VERSION_LOG_CARGA;
 
-      DB::table('ae_bd_cargas')->insert([
-        'data' => json_encode(array_merge(compact(
-          'origen','id_usuario','user_name',
-          'id_api_token','token','ip',
-          'timestamp','version'
-        ), $extra))
-      ]);
+      $data = array_merge(compact(
+        'origen','id_usuario','user_name',
+        'id_api_token','token','ip',
+        'timestamp','version'
+      ), $extra);
+      //La columna es TEXT (64KB). Si el detalle no entra, se recorta antes que perder el log entero.
+      $json = json_encode($data);
+      foreach(['errores_detalle','ids'] as $campo_recortable){
+        if(strlen($json) <= 60000) break;
+        if(!array_key_exists($campo_recortable,$data)) continue;
+        $data[$campo_recortable.'_recortado'] = true;
+        unset($data[$campo_recortable]);
+        $json = json_encode($data);
+      }
+      DB::table('ae_bd_cargas')->insert(['data' => $json]);
     } catch (\Exception $e) {
       Log::error("No se pudo registrar el log de carga ($origen): " . $e->getMessage());
     }
+  }
+
+  //[1,2,3,7,8] => [[1,3],[7,8]]. Los ids de un masivo salen casi todos consecutivos.
+  public static function comprimirIds(array $ids){
+    sort($ids);
+    $rangos = [];
+    foreach($ids as $id){
+      $id = (int) $id;
+      $n = count($rangos);
+      if($n > 0 && $rangos[$n-1][1] + 1 == $id) $rangos[$n-1][1] = $id;
+      else $rangos[] = [$id,$id];
+    }
+    return $rangos;
+  }
+
+  public static function descomprimirIds($rangos){
+    $ids = [];
+    foreach(($rangos ?? []) as $r){
+      if(!is_array($r) || count($r) != 2) continue;
+      for($i = (int)$r[0]; $i <= (int)$r[1]; $i++) $ids[] = $i;
+    }
+    return $ids;
   }
 
   public function logsCarga(Request $request){
@@ -1343,6 +1376,8 @@ class AutoexclusionController extends Controller
         $lista_cubiertas = []; // La fecha del archivo cae dentro de la cobertura de una AE previa
         
         $errores_detalle = [];
+        $ids_cargados = [];//Para el log: qué AEs entraron con este archivo
+        $inicio_log = \Carbon\Carbon::now()->format('Y-m-d\TH:i:s.uP');
 
         $F_CARBON_FECHA = function($fecha){
           $ret = null;
@@ -1783,6 +1818,7 @@ class AutoexclusionController extends Controller
                       $contacto->id_autoexcluido = $ae_bd->id_autoexcluido;
                       $contacto->save();
                       $this->setearEstado($ae_bd, $estado_ae);
+                      $ids_cargados[] = $ae_bd->id_autoexcluido;
                     }
 
                     $cant_procesados++;
@@ -1811,6 +1847,9 @@ class AutoexclusionController extends Controller
 
         $this->_logearCarga('importacion_masiva', [
             'archivo'        => $archivo->getClientOriginalName(),
+            'inicio'         => $inicio_log,
+            'ids'            => self::comprimirIds($ids_cargados),
+            'errores_detalle'=> array_slice($errores_detalle,0,200),
             'id_casino'      => $id_casino,
             'id_plataforma'  => $id_plataforma,
             'nuevas'         => count($lista_nuevas),

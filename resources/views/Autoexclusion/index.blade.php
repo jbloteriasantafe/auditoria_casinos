@@ -201,10 +201,10 @@ select[disabled]  {
         </div>
       </a>
       @if($usuario->es_superusuario)
-      <a href="/autoexclusion/logsCarga" target="_blank" rel="noopener noreferrer" style="text-decoration: none;">
+      <a href="#" data-lcae-abrir style="text-decoration: none;">
         <div class="panel panel-default" style="text-align: center;">
           <span style="width: 100%;">
-            <i class="fa fa-fw fa-search"></i> VER LOGS DE CARGA
+            <i class="fa fa-fw fa-history"></i> VER LOGS DE CARGA
           </span>
         </div>
       </a>
@@ -379,6 +379,11 @@ select[disabled]  {
       <button id="btnVerMas" class="btn btn-info info" type="button" value="" title="VER MÁS" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw fa-search-plus"></i>
       </button>
+      @if($usuario->es_superusuario)
+      <button id="btnHistorialAE" class="btn btn-info info" type="button" value="" title="HISTORIAL DE CARGA" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
+        <i class="fa fa-fw fa-history"></i>
+      </button>
+      @endif
       @if($puede_modificar)
       <button id="btnCambiarEstado" class="btn btn-info info" type="button" value="" title="" data-toggle="tooltip" data-placement="top" data-delay="{'show':'300', 'hide':'100'}">
         <i class="fa fa-fw"></i>
@@ -1507,6 +1512,9 @@ const NOMBRE_NUEVA_RESOLUCION = "{!! env('NOMBRE_NUEVA_RESOLUCION','494') !!}";
 <script type="text/javascript" src="/js/noprint.js?1"></script> 
 
 <script src="/js/Autoexclusion/index.js?17" type="module"  charset="utf-8"></script>
+@if($usuario->es_superusuario)
+@include('Autoexclusion.logCargas')
+@endif
 <!-- JS file -->
 <script src="/js/Autoexclusion/EasyAutocomplete/jquery.easy-autocomplete.min.js"></script>
 <!-- CSS file -->

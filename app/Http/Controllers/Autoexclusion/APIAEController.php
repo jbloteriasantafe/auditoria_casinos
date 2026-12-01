@@ -321,7 +321,8 @@ class APIAEController extends Controller
           if(!array_key_exists($key,$request['ae_datos'])) $request['ae_datos'][$key] = $defecto[2];
         }
         $api_token = AuthenticationController::getInstancia()->obtenerAPIToken();
-        DB::transaction(function() use($request,$api_token,$except,$getimage){
+        $id_ae_log = null;
+        DB::transaction(function() use($request,$api_token,$except,$getimage,&$id_ae_log){
           $ae = new AE\Autoexcluido;
           $ae_datos = $request['ae_datos'];
     
@@ -372,7 +373,15 @@ class APIAEController extends Controller
             $ae_importacion[$tipo] = $archivo_nuevo;
           }
           $AEC->subirImportacionArchivos($ae,$ae_importacion);
+          $id_ae_log = $ae->id_autoexcluido;
         });
+
+        AutoexclusionController::getInstancia(false)->_logearCarga('api', [
+          'id_autoexcluido' => $id_ae_log,
+          'nro_dni'         => $request['ae_datos']['nro_dni'] ?? null,
+          'id_plataforma'   => ($api_token->metadata ?? [])['id_plataforma'] ?? null,
+          'alta_nueva'      => true,
+        ]);
     
         return response()->json('Agregado',200);
     }

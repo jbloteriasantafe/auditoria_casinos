@@ -1608,6 +1608,11 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
   //Solo superusuarios: el gate vive dentro del método, no hay permiso asociado.
   //Tiene que ir ANTES del {dni?} de abajo, que es catch-all y se lo comería.
   Route::get('logsCarga','Autoexclusion\AutoexclusionController@logsCarga');
+  //Vista ordenada de cargas (solo superusuarios, gate en el controller)
+  Route::get('logCargas/altas','Autoexclusion\LogsCargaAEController@altas');
+  Route::get('logCargas/cargas','Autoexclusion\LogsCargaAEController@cargas_listado');
+  Route::get('logCargas/masivo/{id_carga}','Autoexclusion\LogsCargaAEController@detalle_masivo');
+  Route::get('logCargas/historial/{id_autoexcluido}','Autoexclusion\LogsCargaAEController@historial');
   Route::get('{dni?}', 'Autoexclusion\AutoexclusionController@index');
   Route::post('destruirPapel', 'Autoexclusion\AutoexclusionController@destruirPapel');
 });
