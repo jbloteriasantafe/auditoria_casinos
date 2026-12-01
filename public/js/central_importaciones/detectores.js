@@ -271,11 +271,26 @@ window.CI = window.CI || {};
   /* ---------- combinación ---------- */
   const CAMPOS = ['tipo', 'id_casino', 'id_plataforma', 'id_moneda', 'fecha'];
 
+  // Fecha "suelta" en un nombre de archivo: dd-mm-yyyy, yyyy-mm-dd (también con _ o .) o yyyymmdd. Solo fechas válidas.
+  function fechaSueltaEnNombre(nombre) {
+    const ok = (y, m, d) => {
+      const dt = new Date(Date.UTC(+y, +m - 1, +d));
+      return +y >= 2000 && +y <= 2099 && dt.getUTCMonth() === +m - 1 && dt.getUTCDate() === +d
+        ? `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}` : null;
+    };
+    let m;
+    if ((m = nombre.match(/(?:^|\D)(\d{4})[-_.](\d{1,2})[-_.](\d{1,2})(?!\d)/))) return ok(m[1], m[2], m[3]);
+    if ((m = nombre.match(/(?:^|\D)(\d{1,2})[-_.](\d{1,2})[-_.](\d{4})(?!\d)/))) return ok(m[3], m[2], m[1]);
+    if ((m = nombre.match(/(?:^|\D)(20\d{2})(\d{2})(\d{2})(?!\d)/))) return ok(m[1], m[2], m[3]);
+    return null;
+  }
+
   // archivo: {nombre, blob}. Devuelve {tipo, id_casino, id_plataforma, id_moneda, fecha, no, avisos[], muestra}
   CI.detectar = async function (archivo) {
     const nombre = archivo.nombre;
     const ext = (nombre.split('.').pop() || '').toLowerCase();
-    const out = { tipo: null, id_casino: null, id_plataforma: null, id_moneda: null, fecha: null, no: null, avisos: [], muestra: null };
+    const out = { tipo: null, id_casino: null, id_plataforma: null, id_moneda: null, fecha: null, no: null, avisos: [], muestra: null,
+      fechaNombre: null, fechaContenido: null }; // si difieren: la fecha del nombre no coincide con la del contenido
 
     if (C.EXT_NO_IMPORTABLE[ext]) { out.no = C.EXT_NO_IMPORTABLE[ext]; return out; }
     if (/ReporteLoteria/i.test(nombre)) { out.no = 'conserva'; return out; }
@@ -315,9 +330,19 @@ window.CI = window.CI || {};
         out.id_moneda = null; choqueMoneda = true;
       }
       if (porNombre.fecha && cont.fecha && porNombre.fecha !== cont.fecha) {
-        choques.push(`fecha (nombre: ${porNombre.fecha}, contenido: ${cont.fecha})`); out.fecha = null;
+        out.fechaNombre = porNombre.fecha; out.fechaContenido = cont.fecha;
+        // Bingo: el servidor siempre usa la fecha del contenido (la elegida no se envía), así que se muestra
+        // esa y la bandeja lo marca como peligro y pide confirmación. El resto: se elige a mano.
+        if (out.tipo === 'bingo') out.fecha = cont.fecha;
+        else { choques.push(`fecha (nombre: ${porNombre.fecha}, contenido: ${cont.fecha})`); out.fecha = null; }
       }
       if (choques.length) out.avisos.unshift('Nombre y contenido no coinciden en: ' + choques.join(', ') + '. Elegir a mano.');
+    }
+    // Respaldo: el nombre no está en el catálogo (o no trae fecha reconocida) pero tiene una fecha suelta
+    // que no coincide con la del contenido. Se queda la del contenido; la bandeja lo marca como peligro.
+    if (!(porNombre && porNombre.fecha) && cont && cont.fecha) {
+      const fn = fechaSueltaEnNombre(nombre);
+      if (fn && fn !== cont.fecha) { out.fechaNombre = fn; out.fechaContenido = cont.fecha; }
     }
     // Carpeta: solo completa lo que falta; si contradice a nombre/contenido, no se elige (se avisa)
     const rut = porRuta(archivo.ruta);

@@ -216,6 +216,7 @@ $(function () {
     if (!detForzada && !fila.generado) {
       CI.detectar({ nombre, blob, ruta: fila.ruta }).then((d) => {
         fila.no = d.no; fila.avisos = d.avisos; fila.muestra = d.muestra;
+        fila.fechaNombre = d.fechaNombre; fila.fechaContenido = d.fechaContenido;
         ['tipo', 'id_casino', 'id_plataforma', 'id_moneda', 'fecha'].forEach((k) => { if (fila[k] == null) fila[k] = d[k]; });
         fila.fase = 'lista';
         render();
@@ -262,7 +263,20 @@ $(function () {
     return out.map(([a, b]) => (a === b ? '' + a : a + ' al ' + b)).join(', ');
   };
   // Textos de peligro: un mes incompleto por línea
+  // Peligros de una fila (se muestran en rojo y piden confirmación al importar)
   function avisosCobertura(f) {
+    return avisosFecha(f).concat(avisosBeneficio(f));
+  }
+  // La fecha del nombre no coincide con la del contenido y se va a importar con la del contenido
+  // (bingo siempre usa la del contenido; el resto, mientras no se haya elegido otra a mano).
+  const dmyTxt = (iso) => iso.substr(8, 2) + '/' + iso.substr(5, 2) + '/' + iso.substr(0, 4);
+  function avisosFecha(f) {
+    if (!f.fechaNombre || !f.fechaContenido || f.fechaNombre === f.fechaContenido) return [];
+    if (f.tipo !== 'bingo' && f.fecha !== f.fechaContenido) return [];
+    return [`El nombre del archivo dice ${dmyTxt(f.fechaNombre)} pero el contenido es del ${dmyTxt(f.fechaContenido)}: ` +
+      `se importa como ${dmyTxt(f.fechaContenido)} y reemplaza lo que haya cargado ese día. Verificar con el concesionario.`];
+  }
+  function avisosBeneficio(f) {
     if (f.tipo !== 'mtm_beneficio' || !f.cobertura) return [];
     const quien = [casinoNombre(f.id_casino), monedaTxt(f.id_moneda)].filter(Boolean).join(' ');
     return f.cobertura.filter((c) => c.faltan.length).map((c) =>
@@ -657,29 +671,48 @@ $(function () {
   });
 
   /* ===================== modal genérico ===================== */
+  // Bootstrap 3: si se llama a 'show' mientras el modal todavía se está cerrando (animación fade),
+  // queda un .modal-backdrop huérfano y la pantalla oscurecida y trabada. Por eso, si hay un cierre
+  // en curso, se espera a 'hidden.bs.modal' antes de cargar el contenido y mostrar.
+  // Devuelve una Promise que resuelve cuando el contenido ya está en el DOM (para enganchar botones).
   function modal(titulo, cuerpo, pie) {
-    $('#ciModalTitulo').text(titulo);
-    $('#ciModalCuerpo').html(cuerpo);
-    $('#ciModalPie').html(pie);
-    $('#ciModal').modal('show');
+    const $m = $('#ciModal');
+    const abrir = () => {
+      $('#ciModalTitulo').text(titulo);
+      $('#ciModalCuerpo').html(cuerpo);
+      $('#ciModalPie').html(pie);
+      $m.modal('show');
+    };
+    const bs = $m.data('bs.modal');
+    const cerrando = bs && !bs.isShown && $m.is(':visible');
+    if (!cerrando) { abrir(); return Promise.resolve(); }
+    return new Promise((ok) => $m.one('hidden.bs.modal', () => setTimeout(() => { abrir(); ok(); }, 0)));
   }
   CI.modal = modal;
+  // Red de seguridad: al terminar de cerrarse, si no quedó ningún modal abierto, limpiar restos
+  $('#ciModal').on('hidden.bs.modal', () => {
+    if (!$('.modal.in').length) { $('.modal-backdrop').remove(); $('body').removeClass('modal-open').css('padding-right', ''); }
+  });
 
   // Pide el motivo de reimportación de Bingo (mismo flujo que #modalImportacionCargada)
   function pedirMotivo(f) {
     return new Promise((resolve) => {
       let respondido = false;
       modal('Bingo: la importación ya existe',
-        `<p>Ya hay una importación de bingo de <b>${esc(casinoNombre(f.id_casino))}</b> para la fecha del archivo <b>${esc(f.nombre)}</b>.</p>
+        `<p>Ya hay una importación de bingo de <b>${esc(casinoNombre(f.id_casino))}</b> para la fecha del archivo <b>${esc(f.nombre)}</b>${f.fechaContenido || f.fecha ? ` (contenido del <b>${esc(dmyTxt(f.fechaContenido || f.fecha))}</b>)` : ''}.</p>
          <p>Para reemplazarla, indicá el motivo (queda registrado en bingo_obs_importacion):</p>
          <textarea id="ciMotivo" class="form-control" rows="3"></textarea>`,
-        '<button class="ci-btn" data-dismiss="modal">No reimportar</button> <button class="ci-btn prim" id="ciMotivoOk">Reimportar igual</button>');
-      $('#ciMotivoOk').one('click', () => {
-        const m = $('#ciMotivo').val().trim();
-        if (!m) { $('#ciMotivo').css('border-color', '#ef4444'); return; }
-        respondido = true; $('#ciModal').modal('hide'); resolve(m);
-      });
-      $('#ciModal').one('hidden.bs.modal', () => { if (!respondido) resolve(null); });
+        '<button class="ci-btn" data-dismiss="modal">No reimportar</button> <button class="ci-btn prim" id="ciMotivoOk">Reimportar igual</button>')
+        .then(() => {
+          // Se engancha recién cuando el modal está abierto: si no, el 'hidden' del modal anterior
+          // (p.ej. el "Importar N archivos" cerrándose) resolvía null y no se reimportaba.
+          $('#ciMotivoOk').on('click', () => {
+            const m = $('#ciMotivo').val().trim();
+            if (!m) { $('#ciMotivo').css('border-color', '#ef4444'); return; }
+            respondido = true; $('#ciModal').modal('hide'); resolve(m);
+          });
+          $('#ciModal').one('hidden.bs.modal', () => { if (!respondido) resolve(null); });
+        });
     });
   }
 
@@ -719,10 +752,10 @@ $(function () {
     if (cola) return;
     const peligros = avisosCobertura(f);
     if (peligros.length && !f.confirmadoCobertura) {
-      modal('Este beneficio borra días que no trae',
+      modal(avisosBeneficio(f).length ? 'Este beneficio borra días que no trae' : 'La fecha del archivo no es la del nombre',
         `<p><b>${esc(f.nombre)}</b></p><ul style="color:#b91c1c">${peligros.map((p) => `<li>${esc(p)}</li>`).join('')}</ul>`,
-        '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarCobertura" style="background:#b91c1c;border-color:#b91c1c">Importar igual</button>');
-      $('#ciConfirmarCobertura').one('click', () => { $('#ciModal').modal('hide'); f.confirmadoCobertura = true; importarUna(f); });
+        '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarCobertura" style="background:#b91c1c;border-color:#b91c1c">Importar igual</button>')
+        .then(() => $('#ciConfirmarCobertura').one('click', () => { $('#ciModal').modal('hide'); f.confirmadoCobertura = true; importarUna(f); }));
       return;
     }
     f.confirmadoCobertura = false;
@@ -759,8 +792,8 @@ $(function () {
          <li>Se envían de a uno, en este orden, a los mismos importadores de cada pestaña.</li>
          <li>Igual que en las pestañas originales, <b>reimportar reemplaza</b> lo que ya esté cargado para esa fecha/casino/moneda.</li>${avisoBen}
        </ul>`,
-      '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarTodos">Importar</button>');
-    $('#ciConfirmarTodos').one('click', () => { $('#ciModal').modal('hide'); correrCola(lista); });
+      '<button class="ci-btn" data-dismiss="modal">Cancelar</button> <button class="ci-btn prim" id="ciConfirmarTodos">Importar</button>')
+      .then(() => $('#ciConfirmarTodos').one('click', () => { $('#ciModal').modal('hide'); correrCola(lista); }));
   });
 
   async function correrCola(lista) {
