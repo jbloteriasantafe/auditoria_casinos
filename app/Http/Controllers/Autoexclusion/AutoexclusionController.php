@@ -507,11 +507,7 @@ class AutoexclusionController extends Controller
         return $r->json();
     } else {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
-        $json_response = $r->json();
-        if($json_response){
-          return response()->json($this->apiError($json_response),422);  
-        }
-        return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
+        return $this->apiError($r);
     }
   }
 
@@ -527,11 +523,7 @@ class AutoexclusionController extends Controller
       return $json_response;
     } else {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
-        $json_response = $r->json();
-        if($json_response){
-          return response()->json($this->apiError($json_response),422);  
-        }
-        return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
+        return $this->apiError($r);
     }
   }
 
@@ -544,18 +536,33 @@ class AutoexclusionController extends Controller
       return $json_response ?? $r->body;
     } else {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
-        $json_response = $r->json();
-        if($json_response){
-          return response()->json($this->apiError($json_response),422);  
-        }
-        return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
+        return $this->apiError($r);
     }
   }
 
-  public function importacion(Request $request){
-    $id_autoexcluido = $request->id_autoexcluido ?? null;
+  public function subirArchivo(Request $request){
+    $id_autoexclusion = $request->id_autoexclusion ?? null;
     $tipo_archivo = $request->tipo_archivo ?? '';
+    $nro_dni = $request->nro_dni ?? '';
+    $json = compact('id_autoexclusion','tipo_archivo','nro_dni');
+    $json['user'] = $this->usuario()->user_name;
+    $attachments = [
+      'archivo' => [
+        'path'     => $request->file('archivo')->getRealPath(),
+        'filename' => $request->file('archivo')->getClientOriginalName(),
+      ]
+    ];
+    $r = $this->CMS->post('appSubirArchivo', compact('json', 'attachments'));
 
+    if (!$r->successful()) {
+      Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
+      return $this->apiError($r);
+    }
+
+    return response()->json(['message' => 'Archivo subido correctamente'], 200);
+  }
+
+  private function _importacion($id_autoexcluido,$tipo_archivo){
     if(substr($tipo_archivo,0,strlen('importacion_')) == 'importacion_'){
       $tipo_archivo = substr($tipo_archivo,strlen('importacion_'));
     }
@@ -574,7 +581,7 @@ class AutoexclusionController extends Controller
 
     if (!$r->successful()) {
       Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
-      return response()->json(['error' => "API ERROR ".$r->status,'body' => $r->body],422);
+      return $this->apiError($r);
     }
 
     $tmpfile = tmpfile();
@@ -604,6 +611,12 @@ class AutoexclusionController extends Controller
       'Content-Length' => filesize($tmppath),
       'Content-Disposition' => "inline; {$filenameFallback}"
     ]);
+  }
+
+  public function importacion(Request $request){
+    $id_autoexcluido = $request->id_autoexcluido ?? null;
+    $tipo_archivo = $request->tipo_archivo ?? '';
+    return $this->_importacion($id_autoexcluido,$tipo_archivo);
   }
 
   public function guardar(Request $request){
@@ -640,7 +653,7 @@ class AutoexclusionController extends Controller
             ];
             unset($json[$k]);   // the API rejects a field and a file with the same name
         }
- 
+        
         $r = $this->CMS->post('appGuardar', compact('json', 'attachments'));
  
         if (! $r->successful()) {
@@ -1085,6 +1098,9 @@ class AutoexclusionController extends Controller
 
       return $dompdf->stream("solicitud_autoexclusion_" . date('Y-m-d') . ".pdf", Array('Attachment'=>0));
     }
+    else if($resolucion === 'EXCLUSIÓN'){
+      return $this->_importacion($ae['id_autoexcluido'],'importacion_solicitud_ae');
+    }
     else if($resolucion === null){
       Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
       return response()->json(['autoexclusion' => ['API ERROR autoexclusión sin resolución']],422);
@@ -1122,6 +1138,11 @@ class AutoexclusionController extends Controller
     }
 
     $ae = $json['autoexcluido'] ?? [];
+
+    if($ae['estado_resolucion'] === 'EXCLUSIÓN'){
+      return $this->_importacion($ae['id_autoexcluido'],'importacion_solicitud_revocacion');
+    }
+
     $view = View::make('Autoexclusion.planillaConstanciaReingreso', compact('ae'));
     $dompdf = new Dompdf();
     $dompdf->set_paper('A4', 'portrait');
@@ -1893,11 +1914,7 @@ class AutoexclusionController extends Controller
 
     if (!$r->successful()) {
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
-        $json_response = $r->json();
-        if($json_response){
-          return response()->json($json_response,422);  
-        }
-        return response()->json(['message' => "API ERROR ".$r->status,'body' => $r->body],422);
+        return $this->apiError($r);
     }
     
     $json_response = $r->json();
@@ -1945,7 +1962,12 @@ class AutoexclusionController extends Controller
       if(is_array($kerrs)){
         foreach($kerrs as $e){
           $new_errors[$k] = $new_errors[$k] ?? [];
-          $new_errors[$k][] = $map[$e] ?? $e;
+          if(is_array($e)){
+            $new_errors[$k][] = $e;
+          }
+          else{
+            $new_errors[$k][] = $map[$e] ?? $e;
+          }
         }
       }
       else{

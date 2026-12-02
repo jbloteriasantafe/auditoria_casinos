@@ -170,6 +170,12 @@ $(document).ready(function(){
         M.find(selector).easyAutocomplete(easyAutocomplete_options(M.find(selector), localidades_provincia));
       });
 
+      M.find('[data-js-change-set-es_autoexclusion]').change(function(e){
+        const tgt = $(e.currentTarget);
+        const selector = tgt.attr('data-js-change-set-es_autoexclusion');
+        M.find(selector).val(tgt.find('option:selected').attr('data-es_autoexclusion')).change();
+      });
+
       const setImportacion = function(name,tipo,external_filename){
         const modo = M.attr('data-modo');
         const file_picker = M.find(`[name="${name}"]`);
@@ -344,6 +350,30 @@ $(document).ready(function(){
         M.find('[data-mostrar]').hide().filter(filterFunction('data-mostrar')).show();
       }
 
+      const limpiarErrores = function(){
+        ocultarErrorValidacion(M.find('[name]'));
+        M.find('[data-js-tab],.pestaña').removeClass('alerta');
+      };
+
+      const handleErr = function(data){
+        $('[data-js-modal-procesando]').modal('hide');
+        const form = M.find('form')[0];
+        const json = data.responseJSON ?? {};
+        AUX.mensajeError(json?.mensaje ?? json?.message ?? '');
+        fillError($(form),json);
+        M.find('.alerta').each(function(_,obj){
+          const o = $(obj);
+          o.closest('.pestaña').addClass('alerta');
+        });
+        M.find('[data-js-tab]').each(function(_,obj){
+          const o = $(obj);
+          const target = $(o.attr('data-js-tab'));
+          if(target.find('.alerta').length){
+            o.addClass('alerta');
+          }
+        });
+      };
+
       M.find('[data-js-change-calcular-fechas]').change(function(e){
         const tgt = $(e.currentTarget);
 
@@ -351,6 +381,7 @@ $(document).ready(function(){
           id_autoexclusion: M.find('[name="id_autoexclusion"]').val(),
           nro_dni: M.find('[name="nro_dni"]').val(),
           estado_fecha: M.find('[name="estado_fecha"]').val(),
+          es_autoexclusion: M.find('[name="es_autoexclusion"]').val(),
         };
 
         const params_983 = {
@@ -362,20 +393,19 @@ $(document).ready(function(){
           estado_alcance_interjurisdiccional: M.find('[name="estado_alcance_interjurisdiccional"]').val()
         };
 
+        const params_EXCLUSION = {
+          estado_fecha_finalizacion: M.find('[name="estado_fecha_finalizacion"]').val()
+        };
+
         //Primero se mandan los atributos basicos, se setea lo retornado
         //Luego se setean los particulares a cada resolucion y se reenvia para recalcular
         //Esto es para evitar errores de validacion de la API (ej enviar 983 con años_adicionales)
 
         const url = tgt.attr('data-js-change-calcular-fechas');
-        const handleErr = function(err){
-          $('[data-js-modal-procesando]').modal('hide');
-          const json = err?.responseJSON ?? {};
-          AUX.mensajeError(json?.mensaje ?? json?.message ?? '');
-          fillError(M.find('form'),json);
-        };
-
-        ocultarErrorValidacion(M.find('[name]'));
+        
+        limpiarErrores();
         $('[data-js-modal-procesando]').modal('show');
+
         AUX.GET(url,params_basicos,
           function(fechas1){
             let params = null;
@@ -385,6 +415,9 @@ $(document).ready(function(){
               }break;
               case "494":{
                 params = {...params_basicos,...params_494};
+              }break;
+              case "EXCLUSIÓN":{
+                params = {...params_basicos,...params_EXCLUSION};
               }break;
               default:{
                 throw "Tipo de resolucion sin manejar: "+fechas1.estado_resolucion;
@@ -522,6 +555,7 @@ $(document).ready(function(){
           $(o).parent().val($(o).val());
         });
         
+        limpiarErrores();
         if(modo !== 'NUEVO'){
           AUX.GET(url,{id_autoexclusion: id_autoexclusion},function(ae){       
             render(ae?.autoexcluido,ae?.historial,false);
@@ -578,18 +612,18 @@ $(document).ready(function(){
             newfd.append(name,entries[name]);
           }
         }
-        ocultarErrorValidacion(M.find('[name]'));
+
+        limpiarErrores();
+        $('[data-js-modal-procesando]').modal('show');
         AUX.POST(url,newfd,
           function(data){
+            $('[data-js-modal-procesando]').modal('hide');
+            
             AUX.mensajeExito('Guardado');
             M.modal('hide');
             $('[data-js-filtro-tabla]').trigger('buscar');
           },
-          function(data){
-            const json = data.responseJSON ?? {};
-            AUX.mensajeError(json?.mensaje ?? json?.message ?? '');
-            fillError($(form),json);
-          },
+          handleErr,
           {
             contentType: false,
             processData: false,
@@ -629,8 +663,8 @@ function generarFilaTabla(molde,ae) {
   fila.find('button').val(ae.id_autoexclusion);
 
   //@TODO: cambiar para que se envie la unidad administrativa de donde se cargo
-  if(!(ae.origen in ORIGENES_USUARIO || IDENTITY == ae.origen)){
-    fila.find('[data-origen-exclusivo]').remove();
+  if(!(ae.administracion in CASINOS_USUARIO)){
+    fila.find('[data-administracion-exclusivo]').remove();
   }
   
   fila.find('[data-visible]').each(function(_,obj){
