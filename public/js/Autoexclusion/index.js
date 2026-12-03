@@ -170,11 +170,10 @@ $(document).ready(function(){
         M.find(selector).easyAutocomplete(easyAutocomplete_options(M.find(selector), localidades_provincia));
       });
 
-      M.find('[data-js-change-set-es_autoexclusion]').change(function(e){
-        const tgt = $(e.currentTarget);
-        const selector = tgt.attr('data-js-change-set-es_autoexclusion');
-        M.find(selector).val(tgt.find('option:selected').attr('data-es_autoexclusion')).change();
-      });
+      const setEsAutoexclusion = function(){
+        M.find('[name="es_autoexclusion"]').val(M.find('[name="tipo_origen"] option:selected').attr('data-es_autoexclusion'));
+      };
+      M.find('[data-js-change-set-es_autoexclusion]').change(setEsAutoexclusion);
 
       const setImportacion = function(name,tipo,external_filename){
         const modo = M.attr('data-modo');
@@ -554,6 +553,7 @@ $(document).ready(function(){
         form.find('select option[default]').each(function(_,o){
           $(o).parent().val($(o).val());
         });
+        setEsAutoexclusion();//@HACKish
         
         limpiarErrores();
         if(modo !== 'NUEVO'){

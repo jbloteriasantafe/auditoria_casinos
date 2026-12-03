@@ -458,7 +458,8 @@ input[required], select[required]{
         'Foto2' => 'Foto #2',
         'Solicitud Ae' => 'Solicitud AE',
         'Solicitud Revocacion' => 'Solicitud Finalización',
-        'Scandni' => 'Scan DNI'
+        'Scandni' => 'Scan DNI',
+        'Scandni Dorso' => 'Scan DNI (Dorso)',
       ];
     ?>
   <div class="popover-importaciones" data-molde-popover-importar data-replace-str="{{ json_encode($replaceString) }}"
@@ -601,6 +602,7 @@ input[required], select[required]{
     border-width: 3px;
   }
 </style>
+
 @component('Components/modal',[
   'clases_modal' => 'VerCargarAE',
   'attrs_modal' => 'data-js-modal-ver-cargar-ae',
@@ -676,7 +678,7 @@ input[required], select[required]{
         </div>
         <div class="col-md-3">
           <h5>Tipo Origen</h5>
-          <select class="form-control" name="tipo_origen"  data-readonly='[{"modo": "VER"}]' data-js-change-set-es_autoexclusion="[name='es_autoexclusion']">
+          <select class="form-control" name="tipo_origen" data-js-change-set-es_autoexclusion data-js-change-calcular-fechas='autoexclusion/calcularFechas' data-readonly='[{"modo": "VER"}]'>
             <?php 
               $elegibles = $usuario->es_superusuario? $tipo_origen : ['Timbó' => 'Timbó','Orden Judicial' => 'Orden Judicial'];
               $default = count($elegibles) >= 1? array_values($elegibles)[0] : null;
@@ -937,28 +939,20 @@ input[required], select[required]{
       </div>
     </div>
     <div class="pestaña" data-importacion data-mostrar='[{"resolucion": "494"},{"resolucion": "983"},{"resolucion": "EXCLUSIÓN"}]'>
-      <?php $i_idx = 0; ?>
-      @foreach($catalog['importaciones'] as $text => $val)
-      <?php 
-        $begin_parent_div = (($i_idx)%3) == 0; 
-        $end_parent_div = (($i_idx)%3) == 2; 
-      ?>
-      @if($begin_parent_div)
+      @foreach(array_chunk($catalog['importaciones'], 3, true) as $fila)
       <div class="col-md-12">
-      @endif
+        @foreach($fila as $text => $val)
         <div class="col-md-4">
           <h5>{{$text}} </h5>
-          <div display: flex;>
+          <div style="display: flex;">
             <input class="form-control" name="{{$val}}" type="file" accept=".pdf, image/jpeg, image/png, image/webp" data-readonly='[{"modo": "VER"}]'>
             <a href="/autoexclusion/importacion" target="_blank" data-file-external-link="{{$val}}">FILENAME.EXT</a>
             <a href="TOFILL" target="_blank" data-file-internal-link="{{$val}}">FILENAME.EXT</a>
             <button class="btn btn-link" type="button" title="BORRAR" data-js-click-file-clear="{{$val}}"><i class="fa fa-fw fa-times" style="color: red !important;"></i></button>
           </div>
         </div>
-      @if($end_parent_div)
+        @endforeach
       </div>
-      @endif
-      <?php $i_idx++;?>
       @endforeach
     </div>
     <div class="pestaña" data-contacto data-mostrar='[{"resolucion": "983"}]'>
@@ -1105,8 +1099,7 @@ input[required], select[required]{
 @component('Components/modal',[
   'clases_modal' => 'SubirArchivo',
   'attrs_modal' => 'data-js-modal-subir-archivo',
-  'estilo_cabecera' => 'background-color: #00695c;',
-  'grande' => 30,
+  'estilo_cabecera' => 'background-color: #00695c;'
 ])
   @slot('titulo')
   SUBIR ARCHIVO
