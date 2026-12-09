@@ -1969,6 +1969,7 @@ class AutoexclusionController extends Controller
 
     $query = DB::table('ae_datos as ad')
     ->selectRaw("ad.nro_dni, ae.fecha_ae, ae.fecha_cierre_ae,
+    ad.created_at as fecha_carga,
     ad.nombre_localidad, ad.nombre_provincia, ad.codigo_postal,
     {$estado_case} as estado,
     COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,plat_especial.nombre,ae.id_casino,ae.id_plataforma) as casino_plataforma")
