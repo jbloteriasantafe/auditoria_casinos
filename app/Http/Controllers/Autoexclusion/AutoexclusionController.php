@@ -1140,10 +1140,13 @@ class AutoexclusionController extends Controller
     ad.nro_dni,ad.nombres,ad.apellido,ad.fecha_nacimiento,
     s.codigo as sexo,
     ad.telefono, ad.correo, ad.nombre_provincia, ad.nombre_localidad, ad.codigo_postal, ad.domicilio, ad.nro_domicilio")
-    ->join('ae_sexo as s','s.id_sexo','=','ad.id_sexo')
+    //leftJoin en las tablas de referencia: un id_sexo/id_nombre_estado inválido no tiene que sacar al AE del archivo
+    ->leftJoin('ae_sexo as s','s.id_sexo','=','ad.id_sexo')
     ->join('ae_estado as ae','ae.id_autoexcluido','=','ad.id_autoexcluido')
-    ->join('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
-    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at')->orderBy('ae.fecha_ae','desc')->chunk(1000,function($aes) use (&$csvfhandle,&$insertar_header){
+    ->leftJoin('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
+    ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at')
+    //Desempate por id para que la paginación del chunk sea estable (fecha_ae se repite mucho)
+    ->orderBy('ae.fecha_ae','desc')->orderBy('ad.id_autoexcluido','desc')->chunk(1000,function($aes) use (&$csvfhandle,&$insertar_header){
       $aes2 = json_decode(json_encode($aes), true);
       foreach($aes2 as $ae){
         //$aux = json_decode(json_encode($ae), true);
@@ -1967,9 +1970,15 @@ class AutoexclusionController extends Controller
     $query = DB::table('ae_datos as ad')
     ->selectRaw("ad.nro_dni, ae.fecha_ae, ae.fecha_cierre_ae,
     ad.nombre_localidad, ad.nombre_provincia, ad.codigo_postal,
-    {$estado_case} as estado")
+    {$estado_case} as estado,
+    COALESCE(casino.nombre,plataforma.nombre,plat_deportiva.nombre,plat_especial.nombre,ae.id_casino,ae.id_plataforma) as casino_plataforma")
     ->join('ae_estado as ae','ae.id_autoexcluido','=','ad.id_autoexcluido')
     ->join('ae_nombre_estado as ane','ane.id_nombre_estado','=','ae.id_nombre_estado')
+    //Mismo criterio que el buscador: id_plataforma puede ser online, deportiva o especial
+    ->leftJoin('casino','ae.id_casino','=','casino.id_casino')
+    ->leftJoin('plataforma','ae.id_plataforma','=','plataforma.id_plataforma')
+    ->leftJoin('plataformas_apuestas_deportivas as plat_deportiva','ae.id_plataforma','=','plat_deportiva.id_plataforma')
+    ->leftJoin(DB::raw($this->plataformas_especiales_sql().' as plat_especial'),'ae.id_plataforma','=','plat_especial.id_plataforma')
     ->whereNull('ad.deleted_at')->whereNull('ae.deleted_at');
 
     $rangos = [
