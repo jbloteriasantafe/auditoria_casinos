@@ -10206,8 +10206,41 @@ public function descargarRRHHXlsx(Request $request)
     $hasta = $request->query('hasta');
 
     $casino = Casino::findOrFail($casinoId);
+    $datos  = $this->datosXlsxRRHH($casinoId, $desde, $hasta);
 
-    $query = RegistroRRHH::select([
+    $filename = "registro_RRHH_" . str_replace(' ', '_', strtolower($casino->nombre));
+
+    return Excel::create($filename, function($excel) use ($datos, $casinoId) {
+        $excel->sheet('RRHH', function($sheet) use ($datos, $casinoId) {
+            $this->armarHojaXlsxRRHH($sheet, $datos, $casinoId);
+        });
+    })->export('xlsx');
+}
+
+public function descargarRRHHXlsxTodos(Request $request)
+{
+    $desde = $request->query('desde');
+    $hasta = $request->query('hasta');
+
+    $user = Usuario::find(session('id_usuario'));
+    $casinos = $user->casinos->pluck('nombre', 'id_casino');
+
+    return Excel::create('registro_RRHH_todos', function($excel) use ($casinos, $desde, $hasta) {
+        foreach ($casinos as $casinoId => $casinoNombre) {
+            $datos = $this->datosXlsxRRHH($casinoId, $desde, $hasta);
+            $excel->sheet($casinoNombre, function($sheet) use ($datos, $casinoId) {
+                $this->armarHojaXlsxRRHH($sheet, $datos, $casinoId);
+            });
+        }
+    })->export('xlsx');
+}
+
+// Registros de RRHH de un casino para el Excel, agrupados por año. Trae también la cantidad de
+// empleados que declara el F.931 (documento de Aportes Patronales) del mismo casino y mes; si hay
+// más de un aporte cargado para ese mes se toma el último.
+private function datosXlsxRRHH($casinoId, $desde, $hasta)
+{
+    return RegistroRRHH::select([
         DB::raw("YEAR(fecha_RRHH) AS anio"),
         DB::raw("MONTHNAME(fecha_RRHH) AS Mes"),
         DB::raw("personal_inicio"),
@@ -10232,549 +10265,182 @@ public function descargarRRHHXlsx(Request $request)
         DB::raw("porcentaje_no_ludico_viviendo"),
         DB::raw("porcentaje_total_viviendo"),
         DB::raw("diferencia_nomina_ddjj"),
-
+        DB::raw("(SELECT ap.cant_empleados FROM registroAportesPatronales ap
+                   WHERE ap.casino = registroRRHH.casino
+                     AND ap.fecha_AportesPatronales = registroRRHH.fecha_RRHH
+                   ORDER BY ap.id_registroAportesPatronales DESC LIMIT 1) AS empleados_931"),
     ])
-    ->where('casino', $casinoId);
-
-    if ($desde) {
-        $query->where('fecha_RRHH', '>=', $desde . '-01');
-    }
-
-    if ($hasta) {
-        $query->where('fecha_RRHH', '<=', $hasta . '-31');
-    }
-
-    $datos = $query->orderBy('fecha_RRHH')->get()->groupBy('anio');
-
-
-
-    $filename = "registro_RRHH_" . str_replace(' ', '_', strtolower($casino->nombre));
-
-    return Excel::create($filename, function($excel) use ($datos, $casino, $casinoId) {
-        $excel->sheet('RRHH', function($sheet) use ($datos, $casino, $casinoId) {
-            $fila = 1;
-
-
-            $sheet->row($fila, [
-                'Mes','',
-                'Personal Al Inicio',
-                'Altas del Mes',
-                'Bajas del Mes',
-                'Personal al Final',
-                'Personal según la Nómina',
-                'Diferencia', '',
-                'Tercerizados' ,'Total','Ofertado/ Adjudicado',
-                ' ', 'Tipo de Personal','Cantidad Ocupada', 'Porcentaje de Personal', 'Cantidad Ocupada Viviendo en Santa Fe' ,'Porcentaje de Personal Domiciliado en Santa Fe', 'Diferencia entre Nómina y DDJJ por tipo de Personal',
-            ]);
-            $sheet->cells("A1:A1", function($cells) use ($casinoId) {
-                switch ($casinoId) {
-                case 1:
-                    $color = '#339966';
-
-                    break;
-                case 2:
-                    $color = '#ff0000';
-
-                    break;
-                case 3:
-                    $color = '#ffcc00';
-
-                    break;
-                default:
-                    $color = '#222222';
-
-            }
-
-                $cells->setBackground($color);
-                $cells->setFontColor('#000000');
-                $cells->setFontWeight('bold');
-                $cells->setAlignment('center');
-            });
-            $sheet->cells("C1:H1", function($cells) use ($casinoId) {
-                switch ($casinoId) {
-                case 1:
-                    $color = '#339966';
-
-                    break;
-                case 2:
-                    $color = '#ff0000';
-
-                    break;
-                case 3:
-                    $color = '#ffcc00';
-
-                    break;
-                default:
-                    $color = '#222222';
-
-            }
-
-                $cells->setBackground($color);
-                $cells->setFontColor('#000000');
-                $cells->setFontWeight('bold');
-                $cells->setAlignment('center');
-            });
-            $sheet->cells("J1:L1", function($cells) use ($casinoId) {
-                switch ($casinoId) {
-                case 1:
-                    $color = '#339966';
-
-                    break;
-                case 2:
-                    $color = '#ff0000';
-
-                    break;
-                case 3:
-                    $color = '#ffcc00';
-
-                    break;
-                default:
-                    $color = '#222222';
-
-            }
-
-                $cells->setBackground($color);
-                $cells->setFontColor('#000000');
-                $cells->setFontWeight('bold');
-                $cells->setAlignment('center');
-            });
-            $sheet->cells("N1:S1", function($cells) use ($casinoId) {
-                switch ($casinoId) {
-                case 1:
-                    $color = '#339966';
-
-                    break;
-                case 2:
-                    $color = '#ff0000';
-
-                    break;
-                case 3:
-                    $color = '#ffcc00';
-
-                    break;
-                default:
-                    $color = '#222222';
-
-            }
-
-                $cells->setBackground($color);
-                $cells->setFontColor('#000000');
-                $cells->setFontWeight('bold');
-                $cells->setAlignment('center');
-            });
-
-            $sheet->getStyle("A1:S1")->getAlignment()->setWrapText(true)->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-            $sheet->setHeight(1, 50);
-            $sheet->cells("A1:S999", function($cells){
-                $cells->setFontFamily('Arial');
-                $cells->setFontSize(10);
-            });
-
-            $fila++;
-            foreach ($datos as $anio => $registros) {
-
-                $sheet->mergeCells("A{$fila}:S{$fila}");
-                $sheet->setCellValue("A{$fila}", $anio);
-                $sheet->cells("A{$fila}:S{$fila}", function($cells){
-                    $cells->setBackground('#CCCCCC');
-                    $cells->setFontWeight('bold');
-                    $cells->setFontSize(13);
-                    $cells->setAlignment('center');
-                });
-                $sheet->getStyle("A{$fila}:R{$fila}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-                $sheet->setHeight($fila, 20);
-                $fila++;
-
-                foreach ($registros as $r) {
-                  $filaaux=$fila+2;
-                  $sheet->mergeCells("A{$fila}:A{$filaaux}");
-                  $sheet->mergeCells("C{$fila}:C{$filaaux}");
-                  $sheet->mergeCells("D{$fila}:D{$filaaux}");
-                  $sheet->mergeCells("E{$fila}:E{$filaaux}");
-                  $sheet->mergeCells("F{$fila}:F{$filaaux}");
-                  $sheet->mergeCells("G{$fila}:G{$filaaux}");
-                  $sheet->mergeCells("H{$fila}:H{$filaaux}");
-                  $sheet->mergeCells("J{$fila}:J{$filaaux}");
-                  $sheet->mergeCells("K{$fila}:K{$filaaux}");
-                  $sheet->mergeCells("L{$fila}:L{$filaaux}");
-                  $sheet->mergeCells("S{$fila}:S{$filaaux}");
-
-                    setlocale(LC_TIME, 'es_ES.UTF-8');
-                    $mesEsp = ucfirst(strftime('%B', strtotime($r->{'Mes'} . ' 1')));
-
-                    $sheet->row($fila, [
-                        $mesEsp,'',
-                        $r->personal_inicio,
-                        $r->altas_mes,
-                        $r->bajas,
-                        $r->personal_final,
-                        $r->personal_nomina,
-
-                        $r->diferencia,'',
-                        $r->tercerizados,
-                        $r->total_personal,
-                        $r->ofertado_adjudicado,'',
-                        'Ludico',
-                        $r->ludico,
-                        $r->porcentaje_ludico." %",
-                        $r->ludico_viviendo,
-                        $r->porcentaje_ludico_viviendo. " %",
-                        $r->diferencia_nomina_ddjj,
-
-                    ]);
-                    $sheet->row($fila+1,[
-                      '','','','','','','','','','','','','',
-                      'No Ludico',
-                      $r->no_ludico,
-                      $r->porcentaje_no_ludico. ' %',
-                      $r->no_ludico_viviendo,
-                      $r->porcentaje_no_ludico_viviendo. ' %',
-                    ]);
-                    $sheet->row($fila+2,[
-                      '','','','','','','','','','','','','',
-                      'Total ',
-                      $r->total_tipo,
-                      $r->porcentaje_total. ' %',
-                      $r->total_viviendo,
-                      $r->porcentaje_total_viviendo. ' %',
-                    ]);
-                    $sheet->cells("A{$fila}", function($cells){
-                        $cells->setBackground('#FFFF99');
-                        $cells->setFontWeight('bold');
-                        $cells->setAlignment('left');
-                    });
-
-                    $sheet->cells("B{$fila}:S{$filaaux}", function($cells){
-                        $cells->setAlignment('center');
-                    });
-
-                    $sheet->getStyle("A{$fila}:S{$filaaux}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-                    $fila+=3;
-                }
-
-            }
-
-
-            $sheet->getStyle("A1:S1")->applyFromArray([
-                'borders' => [
-                    'allborders' => [
-                        'style' => PHPExcel_Style_Border::BORDER_THICK,
-                        'color' => ['argb' => 'FF000000']
-                    ]
-                ]
-            ]);
-
-            $sheet->getStyle("A2:S" . ($fila -1))->applyFromArray([
-                'borders' => [
-                    'allborders' => [
-                        'style' => PHPExcel_Style_Border::BORDER_THIN,
-                        'color' => ['argb' => 'FF000000']
-                    ]
-                ]
-            ]);
-
-
-            $anchos = [
-                9, 1, 9, 9, 9, 9, 9, 9,
-                1, 9, 9, 9, 1, 9, 9, 9, 9,
-                12,20,20,20,20,
-            ];
-            foreach (range('A', 'S') as $i => $col) {
-                $sheet->setWidth($col, $anchos[$i]);
-            }
-
-            $sheet->setFreeze('A2');
-        });
-    })->export('xlsx');
+    ->where('casino', $casinoId)
+    ->when($desde, function($q) use ($desde) {
+        return $q->where('fecha_RRHH', '>=', $desde . '-01');
+    })
+    ->when($hasta, function($q) use ($hasta) {
+        return $q->where('fecha_RRHH', '<=', $hasta . '-31');
+    })
+    ->orderBy('fecha_RRHH')
+    ->get()
+    ->groupBy('anio');
 }
 
-public function descargarRRHHXlsxTodos(Request $request)
+// Arma la hoja de RRHH (la usan el Excel de un casino y el de todos). Cada mes ocupa 3 filas
+// (Lúdico / No Lúdico / Total); las columnas que son un único valor por mes van combinadas.
+//   A Mes | C-H personal | J-L tercerizados, total, ofertado | M Diferencia (adjudicado - nómina)
+//   O-T tipo de personal | U 931 (Aportes Patronales) | V Control (931 - (inicio + altas))
+private function armarHojaXlsxRRHH($sheet, $datos, $casinoId)
 {
-    $desde = $request->query('desde');
-    $hasta = $request->query('hasta');
+    $ultCol = 'V';
 
-    $user = Usuario::find(session('id_usuario'));
-    $casinos = $user->casinos->pluck('nombre', 'id_casino');
+    switch ($casinoId) {
+        case 1:  $color = '#339966'; break;
+        case 2:  $color = '#ff0000'; break;
+        case 3:  $color = '#ffcc00'; break;
+        default: $color = '#222222';
+    }
 
-    return Excel::create('registro_RRHH_todos', function($excel) use ($casinos, $desde, $hasta) {
-        foreach ($casinos as $casinoId => $casinoNombre) {
+    $fila = 1;
+    $sheet->row($fila, [
+        'Mes','',
+        'Personal Al Inicio',
+        'Altas del Mes',
+        'Bajas del Mes',
+        'Personal al Final',
+        'Personal según la Nómina',
+        'Diferencia', '',
+        'Tercerizados' ,'Total','Ofertado/ Adjudicado',
+        'Diferencia Adjudicado - Nómina',
+        ' ', 'Tipo de Personal','Cantidad Ocupada', 'Porcentaje de Personal', 'Cantidad Ocupada Viviendo en Santa Fe' ,'Porcentaje de Personal Domiciliado en Santa Fe', 'Diferencia entre Nómina y DDJJ por tipo de Personal',
+        '931', 'Control',
+    ]);
 
-            $datos = RegistroRRHH::select([
-              DB::raw("YEAR(fecha_RRHH) AS anio"),
-              DB::raw("MONTHNAME(fecha_RRHH) AS Mes"),
-              DB::raw("personal_inicio"),
-              DB::raw("altas_mes"),
-              DB::raw("bajas"),
-              DB::raw("personal_final"),
-              DB::raw("personal_nomina"),
-              DB::raw("diferencia"),
-              DB::raw("tercerizados"),
-              DB::raw("total_personal"),
-              DB::raw("ofertado_adjudicado"),
-              DB::raw("ludico"),
-              DB::raw("no_ludico"),
-              DB::raw("total_tipo"),
-              DB::raw("porcentaje_ludico"),
-              DB::raw("porcentaje_no_ludico"),
-              DB::raw("porcentaje_total"),
-              DB::raw("porcentaje_ludico_viviendo"),
-              DB::raw("porcentaje_no_ludico_viviendo"),
-              DB::raw("porcentaje_total_viviendo"),
-              DB::raw("ludico_viviendo"),
-              DB::raw("no_ludico_viviendo"),
-              DB::raw("total_viviendo"),
-              DB::raw("diferencia_nomina_ddjj"),
-            ])
-            ->where('casino', $casinoId)
-            ->when($desde, function($q) use ($desde) {
-                return $q->where('fecha_RRHH', '>=', $desde . '-01');
-            })
-            ->when($hasta, function($q) use ($hasta) {
-                return $q->where('fecha_RRHH', '<=', $hasta . '-31');
-            })
-            ->orderBy('fecha_RRHH')
-            ->get()
-            ->groupBy('anio');
+    foreach (["A1:A1", "C1:H1", "J1:M1", "O1:{$ultCol}1"] as $rango) {
+        $sheet->cells($rango, function($cells) use ($color) {
+            $cells->setBackground($color);
+            $cells->setFontColor('#000000');
+            $cells->setFontWeight('bold');
+            $cells->setAlignment('center');
+        });
+    }
 
+    $sheet->getStyle("A1:{$ultCol}1")->getAlignment()
+        ->setWrapText(true)
+        ->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
+    $sheet->setHeight(1, 50);
 
+    $sheet->cells("A1:{$ultCol}999", function($cells) {
+        $cells->setFontFamily('Arial');
+        $cells->setFontSize(10);
+    });
 
-            $excel->sheet($casinoNombre, function($sheet) use ( $datos, $casinoId) {
-                $fila = 1;
+    $fila++;
 
-                $sheet->row($fila, [
-                    'Mes','',
-                    'Personal Al Inicio',
-                    'Altas del Mes',
-                    'Bajas del Mes',
-                    'Personal al Final',
-                    'Personal según la Nómina',
-                    'Diferencia', '',
-                    'Tercerizados' ,'Total','Ofertado/ Adjudicado',
-                    ' ', 'Tipo de Personal','Cantidad Ocupada', 'Porcentaje de Personal', 'Cantidad Ocupada Viviendo en Santa Fe' ,'Porcentaje de Personal Domiciliado en Santa Fe', 'Diferencia entre Nómina y DDJJ por tipo de Personal',
-                ]);
+    foreach ($datos as $anio => $registros) {
+        $sheet->mergeCells("A{$fila}:{$ultCol}{$fila}");
+        $sheet->setCellValue("A{$fila}", $anio);
+        $sheet->cells("A{$fila}:{$ultCol}{$fila}", function($cells){
+            $cells->setBackground('#CCCCCC');
+            $cells->setFontWeight('bold');
+            $cells->setFontSize(13);
+            $cells->setAlignment('center');
+        });
+        $sheet->getStyle("A{$fila}:{$ultCol}{$fila}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
+        $sheet->setHeight($fila, 20);
+        $fila++;
 
+        foreach ($registros as $r) {
+            $filaaux = $fila + 2;
+            foreach (['A','C','D','E','F','G','H','J','K','L','M','T','U','V'] as $col) {
+                $sheet->mergeCells("{$col}{$fila}:{$col}{$filaaux}");
+            }
 
-                $sheet->cells("A1:A1", function($cells) use ($casinoId) {
-                    switch ($casinoId) {
-                    case 1:
-                        $color = '#339966';
+            // Diferencia adjudicado - nómina (vacía si falta alguno de los dos).
+            $difAdjudicado = (is_null($r->ofertado_adjudicado) || is_null($r->personal_nomina))
+                ? '' : $r->ofertado_adjudicado - $r->personal_nomina;
 
-                        break;
-                    case 2:
-                        $color = '#ff0000';
+            // 931 y control: vacíos si ese mes no tiene Aporte Patronal cargado.
+            $f931    = is_null($r->empleados_931) ? '' : $r->empleados_931;
+            $control = is_null($r->empleados_931)
+                ? '' : $r->empleados_931 - ((int)$r->personal_inicio + (int)$r->altas_mes);
 
-                        break;
-                    case 3:
-                        $color = '#ffcc00';
+            setlocale(LC_TIME, 'es_ES.UTF-8');
+            $mesEsp = ucfirst(strftime('%B', strtotime($r->{'Mes'} . ' 1')));
 
-                        break;
-                    default:
-                        $color = '#222222';
+            $vacias = array_fill(0, 14, ''); // A..N
+            $sheet->row($fila, [
+                $mesEsp,'',
+                $r->personal_inicio,
+                $r->altas_mes,
+                $r->bajas,
+                $r->personal_final,
+                $r->personal_nomina,
+                $r->diferencia,'',
+                $r->tercerizados,
+                $r->total_personal,
+                $r->ofertado_adjudicado,
+                $difAdjudicado,
+                '',
+                'Ludico',
+                $r->ludico,
+                $r->porcentaje_ludico." %",
+                $r->ludico_viviendo,
+                $r->porcentaje_ludico_viviendo. " %",
+                $r->diferencia_nomina_ddjj,
+                $f931,
+                $control,
+            ]);
+            $sheet->row($fila+1, array_merge($vacias, [
+                'No Ludico',
+                $r->no_ludico,
+                $r->porcentaje_no_ludico. ' %',
+                $r->no_ludico_viviendo,
+                $r->porcentaje_no_ludico_viviendo. ' %',
+            ]));
+            $sheet->row($fila+2, array_merge($vacias, [
+                'Total ',
+                $r->total_tipo,
+                $r->porcentaje_total. ' %',
+                $r->total_viviendo,
+                $r->porcentaje_total_viviendo. ' %',
+            ]));
 
-                }
-
-                    $cells->setBackground($color);
-                    $cells->setFontColor('#000000');
-                    $cells->setFontWeight('bold');
-                    $cells->setAlignment('center');
-                });
-                $sheet->cells("C1:H1", function($cells) use ($casinoId) {
-                    switch ($casinoId) {
-                    case 1:
-                        $color = '#339966';
-
-                        break;
-                    case 2:
-                        $color = '#ff0000';
-
-                        break;
-                    case 3:
-                        $color = '#ffcc00';
-
-                        break;
-                    default:
-                        $color = '#222222';
-
-                }
-
-                    $cells->setBackground($color);
-                    $cells->setFontColor('#000000');
-                    $cells->setFontWeight('bold');
-                    $cells->setAlignment('center');
-                });
-                $sheet->cells("J1:L1", function($cells) use ($casinoId) {
-                    switch ($casinoId) {
-                    case 1:
-                        $color = '#339966';
-
-                        break;
-                    case 2:
-                        $color = '#ff0000';
-
-                        break;
-                    case 3:
-                        $color = '#ffcc00';
-
-                        break;
-                    default:
-                        $color = '#222222';
-
-                }
-
-                    $cells->setBackground($color);
-                    $cells->setFontColor('#000000');
-                    $cells->setFontWeight('bold');
-                    $cells->setAlignment('center');
-                });
-                $sheet->cells("N1:S1", function($cells) use ($casinoId) {
-                    switch ($casinoId) {
-                    case 1:
-                        $color = '#339966';
-
-                        break;
-                    case 2:
-                        $color = '#ff0000';
-
-                        break;
-                    case 3:
-                        $color = '#ffcc00';
-
-                        break;
-                    default:
-                        $color = '#222222';
-
-                }
-                    $cells->setBackground($color);
-                    $cells->setFontColor('#000000');
-                    $cells->setFontWeight('bold');
-                    $cells->setAlignment('center');
-                });
-
-                $sheet->getStyle("A1:S1")->getAlignment()
-                    ->setWrapText(true)
-                    ->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-                $sheet->setHeight(1, 50);
-
-
-                $fila++;
-
-
-                $sheet->cells("A1:S999", function($cells) {
-                    $cells->setFontFamily('Arial');
-                    $cells->setFontSize(10);
-                });
-                foreach ($datos as $anio => $registros) {
-
-                    $sheet->mergeCells("A{$fila}:S{$fila}");
-                    $sheet->setCellValue("A{$fila}", $anio);
-                    $sheet->cells("A{$fila}:S{$fila}", function($cells){
-                        $cells->setBackground('#CCCCCC');
-                        $cells->setFontWeight('bold');
-                        $cells->setFontSize(13);
-                        $cells->setAlignment('center');
-                    });
-                    $sheet->getStyle("A{$fila}:R{$fila}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-                    $sheet->setHeight($fila, 20);
-                    $fila++;
-
-                foreach ($registros as $r) {
-                  $filaaux=$fila+2;
-                  $sheet->mergeCells("A{$fila}:A{$filaaux}");
-                  $sheet->mergeCells("C{$fila}:C{$filaaux}");
-                  $sheet->mergeCells("D{$fila}:D{$filaaux}");
-                  $sheet->mergeCells("E{$fila}:E{$filaaux}");
-                  $sheet->mergeCells("F{$fila}:F{$filaaux}");
-                  $sheet->mergeCells("G{$fila}:G{$filaaux}");
-                  $sheet->mergeCells("H{$fila}:H{$filaaux}");
-                  $sheet->mergeCells("J{$fila}:J{$filaaux}");
-                  $sheet->mergeCells("K{$fila}:K{$filaaux}");
-                  $sheet->mergeCells("L{$fila}:L{$filaaux}");
-                  $sheet->mergeCells("S{$fila}:S{$filaaux}");
-
-                    setlocale(LC_TIME, 'es_ES.UTF-8');
-                    $mesEsp = ucfirst(strftime('%B', strtotime($r->{'Mes'} . ' 1')));
-
-                    $sheet->row($fila, [
-                        $mesEsp,'',
-                        $r->personal_inicio,
-                        $r->altas_mes,
-                        $r->bajas,
-                        $r->personal_final,
-                        $r->personal_nomina,
-
-                        $r->diferencia,'',
-                        $r->tercerizados,
-                        $r->total_personal,
-                        $r->ofertado_adjudicado,'',
-                        'Ludico',
-                        $r->ludico,
-                        $r->porcentaje_ludico." %",
-                        $r->ludico_viviendo,
-                        $r->porcentaje_ludico_viviendo. " %",
-                        $r->diferencia_nomina_ddjj,
-
-                    ]);
-                    $sheet->row($fila+1,[
-                      '','','','','','','','','','','','','',
-                      'No Ludico',
-                      $r->no_ludico,
-                      $r->porcentaje_no_ludico. ' %',
-                      $r->no_ludico_viviendo,
-                      $r->porcentaje_no_ludico_viviendo. ' %',
-                    ]);
-                    $sheet->row($fila+2,[
-                      '','','','','','','','','','','','','',
-                      'Total ',
-                      $r->total_tipo,
-                      $r->porcentaje_total. ' %',
-                      $r->total_viviendo,
-                      $r->porcentaje_total_viviendo. ' %',
-                    ]);
-                    $sheet->cells("A{$fila}", function($cells){
-                        $cells->setBackground('#FFFF99');
-                        $cells->setFontWeight('bold');
-                        $cells->setAlignment('left');
-                    });
-
-                    $sheet->cells("B{$fila}:S{$filaaux}", function($cells){
-                        $cells->setAlignment('center');
-                    });
-
-                    $sheet->getStyle("A{$fila}:S{$filaaux}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
-                    $fila+=3;
-                }
-
-              }
-
-                $sheet->getStyle("A1:S1")->applyFromArray([
-                    'borders' => [
-                        'allborders' => [
-                            'style' => PHPExcel_Style_Border::BORDER_THICK,
-                            'color' => ['argb' => 'FF000000']
-                        ]
-                    ]
-                ]);
-                $sheet->getStyle("A2:S" . ($fila - 1))->applyFromArray([
-                    'borders' => [
-                        'allborders' => [
-                            'style' => PHPExcel_Style_Border::BORDER_THIN,
-                            'color' => ['argb' => 'FF000000']
-                        ]
-                    ]
-                ]);
-
-
-                $anchos = [9, 1, 9, 9, 9, 9, 9, 9,
-                1, 9, 9, 9, 1, 9, 9, 9, 9,
-                12,20,20,20,20];
-                foreach (range('A', 'S') as $i => $col) {
-                    $sheet->setWidth($col, $anchos[$i]);
-                }
-
-                $sheet->setFreeze('A2');
+            $sheet->cells("A{$fila}", function($cells){
+                $cells->setBackground('#FFFF99');
+                $cells->setFontWeight('bold');
+                $cells->setAlignment('left');
             });
+            $sheet->cells("B{$fila}:{$ultCol}{$filaaux}", function($cells){
+                $cells->setAlignment('center');
+            });
+            $sheet->getStyle("A{$fila}:{$ultCol}{$filaaux}")->getAlignment()->setVertical(PHPExcel_Style_Alignment::VERTICAL_CENTER);
+            $fila += 3;
         }
-    })->export('xlsx');
+    }
+
+    $sheet->getStyle("A1:{$ultCol}1")->applyFromArray([
+        'borders' => [
+            'allborders' => [
+                'style' => PHPExcel_Style_Border::BORDER_THICK,
+                'color' => ['argb' => 'FF000000']
+            ]
+        ]
+    ]);
+    if ($fila > 2) {
+        $sheet->getStyle("A2:{$ultCol}" . ($fila - 1))->applyFromArray([
+            'borders' => [
+                'allborders' => [
+                    'style' => PHPExcel_Style_Border::BORDER_THIN,
+                    'color' => ['argb' => 'FF000000']
+                ]
+            ]
+        ]);
+    }
+
+    //            A  B  C  D  E  F  G  H  I  J  K  L  M  N  O  P  Q  R  S   T   U  V
+    $anchos = [   9, 1, 9, 9, 9, 9, 9, 9, 1, 9, 9, 9, 9, 1, 9, 9, 9, 9, 12, 20, 9, 9];
+    foreach (range('A', $ultCol) as $i => $col) {
+        $sheet->setWidth($col, $anchos[$i]);
+    }
+
+    $sheet->setFreeze('A2');
 }
 
 //GANANCIAS
