@@ -370,6 +370,28 @@
       </div>
   </div>
 
+  <!-- *****************Modal Editar eventualidad firmada (sólo admin)************************* -->
+  <div class="modal fade" id="modalEditarEventualidadFirmada" tabindex="-1" role="dialog" aria-hidden="true">
+      <div class="modal-dialog">
+          <div class="modal-content">
+            <div class="modal-header">
+              <button type="button" class="close" data-dismiss="modal" aria-label="Close"><span aria-hidden="true">×</span></button>
+              <h3 class="modal-titleEliminar">ADVERTENCIA</h3>
+            </div>
+            <div class="modal-body franjaRojaModal">
+              <strong>Esta eventualidad ya tiene el documento firmado.</strong>
+              <p style="margin-top:8px;">Si la editás y guardás los cambios, el documento firmado se va a <b>borrar</b>
+                 y la eventualidad vuelve a quedar como generada: habrá que imprimirla, firmarla y subirla nuevamente.</p>
+              <p>¿Desea continuar?</p>
+            </div>
+            <div class="modal-footer">
+              <button type="button" class="btn btn-dangerEliminar" id="btn-confirmarEditarFirmada" value="0">EDITAR DE TODOS MODOS</button>
+              <button type="button" class="btn btn-default" data-dismiss="modal">CANCELAR</button>
+            </div>
+        </div>
+      </div>
+  </div>
+
   <!--**************************** MODAL ELIMINAR OBSERVACION ****************** -->
 <!-- El modal de confirmación de borrado de observación (#modalEliminarObservacion) ahora vive en
      el partial compartido _modal_obs_eventualidad.blade.php (incluido más abajo). -->
@@ -605,6 +627,7 @@
         <div class="modal-footer">
 
           <input type="hidden" name="id_borrador" id="id_borrador" value="">
+          <input type="hidden" name="id_editar" id="id_editar" value="">
           <button id="guardarTemporal" type="button" class="btn btn-warning pull-left" title="Guardar como borrador para seguir después">
             <i class="fa fa-clock-o"></i> GUARDADO TEMPORAL
           </button>

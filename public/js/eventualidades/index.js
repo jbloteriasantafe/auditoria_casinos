@@ -1,3 +1,10 @@
+// Rango permitido para la fecha de una eventualidad: hoy ±2 días (mismo criterio que el backend).
+function rangoFechaEv() {
+  const desde = new Date(); desde.setHours(0, 0, 0, 0);   desde.setDate(desde.getDate() - 2);
+  const hasta = new Date(); hasta.setHours(23, 59, 59, 0); hasta.setDate(hasta.getDate() + 2);
+  return { desde, hasta };
+}
+
 $.ajaxSetup({
   headers: {
     'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
@@ -116,10 +123,15 @@ $(document).ready(function(){
     pickerPosition: "bottom-left",
     startView: 2,
     minView: 0,
+    // Al elegir el DÍA ya se escribe en el input (conservando la hora); después se puede seguir
+    // a hora/minuto. Sin esto el valor recién cambiaba al elegir el minuto y, si se cerraba antes,
+    // quedaba la fecha anterior (se notaba al editar una eventualidad ya cargada).
+    viewSelect: 2,
     ignoreReadonly: true,
     container:$('main section'),
-
-
+    // Sólo se permite cargar eventualidades desde 2 días atrás hasta 2 días adelante.
+    startDate: rangoFechaEv().desde,
+    endDate:   rangoFechaEv().hasta,
   });
 
   clickIndice(null,
@@ -147,6 +159,7 @@ $('#modalCargarEventualidad').on('hidden.bs.modal', function() {
   // Al cerrar, suelto el borrador en edición (evita que un id_borrador viejo —ya finalizado—
   // se reenvíe en el próximo guardado). Continuar/Nueva vuelven a setearlo según corresponda.
   $('#id_borrador').val('');
+  setModoEdicionEv(false);
 })
 
 $('#cargaInforme').on('fileclear', function(event) {
@@ -244,6 +257,18 @@ function leerFiltros() {
 }
 
 //Se generan filas en la tabla principal con las eventualidades encontradas
+// Botón EDITAR (sólo admin/super, eventualidades generadas o firmadas — nunca visadas).
+function botonEditarEv(ev) {
+  return $('<button>')
+    .addClass('btn btn-warning btn-sm mr-1 btn-editarEvent')
+    .attr('value', ev.id_eventualidades)
+    .attr('data-firmada', ev.id_archivo ? 1 : 0)
+    .attr('data-toggle', 'tooltip')
+    .attr('data-placement','bottom')
+    .attr('title', 'EDITAR EVENTUALIDAD')
+    .append($('<i>').addClass('fa fa-pencil-alt'));
+}
+
 function generarFilaTabla(ev,controlador) {
   const fila = $('<tr>').attr('id', ev.id_eventualidades);
 
@@ -347,6 +372,7 @@ function generarFilaTabla(ev,controlador) {
     tdAcc.append(btnPrint).append($('<span>').text(' '));
     //BORRAR
     if(controlador){
+      tdAcc.append(botonEditarEv(ev)).append($('<span>').text(' '));
       const btnDelete = $('<button>')
         .addClass('btn btn-danger btn-sm')
         .attr('id', 'btn-eliminarEvent')
@@ -391,6 +417,7 @@ function generarFilaTabla(ev,controlador) {
         .attr('title', 'VISAR EVENTUALIDAD')
         .append($('<i>').addClass('fa fa-check'))
         tdAcc.append(btnVisar).append($('<span>').text(' '));
+      tdAcc.append(botonEditarEv(ev)).append($('<span>').text(' '));
 
 
     // — BORRAR
@@ -655,6 +682,14 @@ function validarFormEventualidad(modo) {
     $fechaToma.closest('.col-md-4').addClass('has-error')
                .append('<span class="help-block js-error">La fecha es requerida.</span>');
     valid = false;
+  } else if (!$('#id_editar').val()) {   // al editar (admin) no hay límite de fecha
+    var r = rangoFechaEv();
+    var f = new Date($fechaToma.val().replace(' ', 'T'));
+    if (isNaN(f) || f < r.desde || f > r.hasta) {
+      $fechaToma.closest('.col-md-4').addClass('has-error')
+                 .append('<span class="help-block js-error">La fecha debe estar entre 2 días antes y 2 días después de hoy.</span>');
+      valid = false;
+    }
   }
   $('#salir').next('.help-block.js-error').remove();
 
@@ -748,6 +783,7 @@ function resetFormEventualidad() {
   var $form = $('#formNuevaEventualidad');
   if ($form.length) $form[0].reset();
   $('#id_borrador').val('');
+  setModoEdicionEv(false);
   $form.find('.has-error').removeClass('has-error');
   $form.find('.help-block.js-error, .alert.js-error, .js-tempok').remove();
   $('#tbodyProcedimientos > tr').removeClass('danger');
@@ -771,6 +807,35 @@ $(document).on('click', '#btnNuevaEventualidad', function () {
   resetFormEventualidad();
 });
 
+// Precarga el form con los datos de una eventualidad (borrador o edición).
+function precargarFormEventualidad(d) {
+  var $form = $('#formNuevaEventualidad');
+  $form.find('select[name="id_casino"]').val(d.id_casino);
+  // Espero a que carguen turnos + procedimientos antes de setear los valores dependientes.
+  $.when(cargarTurnosCasino(d.id_casino), cargarProcedimientosCasino(d.id_casino)).done(function () {
+    $form.find('select[name="turno"]').val(d.id_turno);
+    $form.find('input[name="horario"]').val(d.horario || '');
+    $form.find('input[name="fecha_toma"]').val(d.fecha_toma ? (d.fecha_toma + '').substring(0, 16) : '');
+    $form.find('select[name="menores"]').val(d.menores || 'No');
+    $form.find('select[name="fumadores"]').val(d.fumadores || 'No');
+    $form.find('input[name="boletin_adjunto"]').val(d.boletin_adjunto || '');
+    $form.find('textarea[name="observaciones"]').val(d.observaciones || '');
+    $form.find('input[name="otros_fiscalizadores"]').val(d.otros_fiscalizadores || '');
+    var procs = d.procedimientos || {};
+    Object.keys(procs).forEach(function (idProc) {
+      var p = procs[idProc];
+      if (p.estado === 'realizado' || p.estado === 'no_realizado') {
+        var val = (p.estado === 'realizado') ? '✔' : '*';
+        $('input[name="procedimientos[' + idProc + '][estado]"][value="' + val + '"]')
+          .prop('checked', true).closest('label').addClass('active');
+      }
+      if (p.observacion) {
+        $('input[name="procedimientos[' + idProc + '][observacion]"]').val(p.observacion);
+      }
+    });
+  });
+}
+
 // CONTINUAR un borrador → traigo sus datos y precargo el form.
 $(document).on('click', '.btn-continuarEvent', function () {
   var id = $(this).val();
@@ -778,35 +843,51 @@ $(document).on('click', '.btn-continuarEvent', function () {
     .done(function (d) {
       resetFormEventualidad();
       $('#modalCargarEventualidad .modal-title').text('| CONTINUAR EVENTUALIDAD');
-      var $form = $('#formNuevaEventualidad');
       $('#id_borrador').val(d.id);
-      $form.find('select[name="id_casino"]').val(d.id_casino);
-      // Espero a que carguen turnos + procedimientos antes de setear los valores dependientes.
-      $.when(cargarTurnosCasino(d.id_casino), cargarProcedimientosCasino(d.id_casino)).done(function () {
-        $form.find('select[name="turno"]').val(d.id_turno);
-        $form.find('input[name="horario"]').val(d.horario || '');
-        $form.find('input[name="fecha_toma"]').val(d.fecha_toma ? (d.fecha_toma + '').substring(0, 16) : '');
-        $form.find('select[name="menores"]').val(d.menores || 'No');
-        $form.find('select[name="fumadores"]').val(d.fumadores || 'No');
-        $form.find('input[name="boletin_adjunto"]').val(d.boletin_adjunto || '');
-        $form.find('textarea[name="observaciones"]').val(d.observaciones || '');
-        $form.find('input[name="otros_fiscalizadores"]').val(d.otros_fiscalizadores || '');
-        var procs = d.procedimientos || {};
-        Object.keys(procs).forEach(function (idProc) {
-          var p = procs[idProc];
-          if (p.estado === 'realizado' || p.estado === 'no_realizado') {
-            var val = (p.estado === 'realizado') ? '✔' : '*';
-            $('input[name="procedimientos[' + idProc + '][estado]"][value="' + val + '"]')
-              .prop('checked', true).closest('label').addClass('active');
-          }
-          if (p.observacion) {
-            $('input[name="procedimientos[' + idProc + '][observacion]"]').val(p.observacion);
-          }
-        });
-      });
+      precargarFormEventualidad(d);
       $('#modalCargarEventualidad').modal('show');
     })
     .fail(function () { avisoEv('No se pudo cargar el borrador.'); });
+});
+
+// Modo edición (admin): sin guardado temporal, sin límite de fecha, botón "GUARDAR CAMBIOS".
+function setModoEdicionEv(on, id) {
+  $('#id_editar').val(on ? id : '');
+  $('#guardarTemporal').toggle(!on);
+  $('#guardarEv').text(on ? 'GUARDAR CAMBIOS' : 'GENERAR');
+  // El plugin ignora null: para "sin límite" hay que pasarle sus propios valores extremos.
+  var r = rangoFechaEv();
+  $('#evFecha').datetimepicker('setStartDate', on ? new Date(-8639968443048000) : r.desde);
+  $('#evFecha').datetimepicker('setEndDate',   on ? new Date(8639968443048000)  : r.hasta);
+}
+
+function abrirEdicionEventualidad(id) {
+  $.getJSON('/eventualidades/editar/' + id)
+    .done(function (d) {
+      resetFormEventualidad();
+      setModoEdicionEv(true, d.id);
+      $('#modalCargarEventualidad .modal-title').text('| EDITAR EVENTUALIDAD');
+      precargarFormEventualidad(d);
+      $('#modalCargarEventualidad').modal('show');
+    })
+    .fail(function () { avisoEv('No se pudo cargar la eventualidad para editar.'); });
+}
+
+// EDITAR (admin). Si está firmada, primero aviso que se va a borrar el documento firmado.
+$(document).on('click', '.btn-editarEvent', function () {
+  var id = $(this).val();
+  if (String($(this).attr('data-firmada')) === '1') {
+    $('#btn-confirmarEditarFirmada').val(id);
+    $('#modalEditarEventualidadFirmada').modal('show');
+  } else {
+    abrirEdicionEventualidad(id);
+  }
+});
+
+$(document).on('click', '#btn-confirmarEditarFirmada', function () {
+  var id = $(this).val();
+  $('#modalEditarEventualidadFirmada').modal('hide');
+  abrirEdicionEventualidad(id);
 });
 
 $(document).on('click', '#guardarObs', function () {

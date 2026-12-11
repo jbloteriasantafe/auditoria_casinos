@@ -614,6 +614,7 @@ Route::group(['prefix' => 'eventualidades', 'middleware' => 'tiene_permiso:ver_s
   Route::get('obtenerSector/{id_sector}', 'SectorController@obtenerSector');
   Route::post('guardarEventualidad', 'Eventualidades\EventualidadesController@guardarEventualidad');
   Route::get('borrador/{id}', 'Eventualidades\EventualidadesController@obtenerBorrador');
+  Route::get('editar/{id}', 'Eventualidades\EventualidadesController@obtenerParaEditar');
   Route::get('pdf/{id}', 'Eventualidades\EventualidadesController@PDF');
   Route::get('obtenerTurnos/{id_casino}', 'Eventualidades\EventualidadesController@obtenerTurnos');
   Route::get('ultimas', 'Eventualidades\EventualidadesController@ultimasIntervenciones');
