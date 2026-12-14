@@ -557,20 +557,26 @@ $(function(){ $('[data-tablero-inicio]').each(function(){
       const low = [];
       const high = [];
       
-      let s = avg.minus(stddev);//@Infinite Loop si stddev = 0 (i.e. N=1)
+      //Sin desvío no hay escala posible (y el loop sería infinito), dejo que Highcharts elija los ticks
+      if(stddev.isZero() || !stddev.isFinite() || !min.isFinite() || !max.isFinite()){
+        return undefined;
+      }
+
+      //Usar gte/lte de Decimal: con >= / <= JS compara los valueOf() que son strings ("100.5" <= "99.4")
+      let s = avg.minus(stddev);
       do {
         low.push(parseFloat(s.toFixed(2)));
         s = s.minus(stddev)
       }
-      while(s >= min);
+      while(s.gte(min));
       low.push(parseFloat(s.toFixed(2)));
-      
+
       s = avg.plus(stddev);
       do {
         high.push(parseFloat(s.toFixed(2)));
         s = s.plus(stddev)
       }
-      while(s <= max);
+      while(s.lte(max));
       high.push(parseFloat(s.toFixed(2)));
       
       tickPositions.push(...low.reverse());
@@ -832,10 +838,9 @@ $(function(){ $('[data-tablero-inicio]').each(function(){
       }
       
       //Calculo los ticks para que esten en avg+n*stddev
-      const tickPositions = (pdevs.avg.isNaN() || pdevs.stddev.isNaN())? undefined : [];
-      if(tickPositions !== undefined){
-        tickPositions.push(...calculateTickPositions(pdevs.avg,pdevs.stddev,pdevs.min,pdevs.max));
-      }
+      const tickPositions = (pdevs.avg.isNaN() || pdevs.stddev.isNaN())?
+        undefined
+      : calculateTickPositions(pdevs.avg,pdevs.stddev,pdevs.min,pdevs.max);
       
       const addedSeries = {};
       const titulos_xAxis_nivel = ['Período','Semana','Día','Maquina','Maquina'];
