@@ -164,6 +164,10 @@ class CmsApiClient
      * @return array ['method' => string, 'iat' => string, 'jti' => string,
      *                'headers' => HTTP headers (name => value), 'body' => HTTP body]
      */
+
+    private function time(): int{
+        return (new \DateTimeImmutable('now', new \DateTimeZone('-03:00')))->getTimestamp();
+    }
     public function prepare($method, array $options = [])
     {
         $method = strtoupper($method);
@@ -182,7 +186,7 @@ class CmsApiClient
 
         list($contentType, $body) = $this->buildBody($options);
 
-        $iat = (string) time();
+        $iat = (string)($this->time());
         $jti = bin2hex(random_bytes(16));
 
         $headers = [
@@ -532,7 +536,8 @@ class CmsApiClient
         }
 
         $responseIat = isset($headers['x-api-iat'][0]) ? $headers['x-api-iat'][0] : '';
-        if (! ctype_digit($responseIat) || abs((int) $responseIat - time()) > self::FRESHNESS_WINDOW) {
+        $iat = $this->time();
+        if (! ctype_digit($responseIat) || abs((int) $responseIat - $iat) > self::FRESHNESS_WINDOW) {
             throw new RuntimeException('Response X-API-Iat missing or out of range.');
         }
     }
