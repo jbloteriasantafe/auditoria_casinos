@@ -45,7 +45,7 @@ class DecryptDataController
         }
         $recalculatedHash = hash('sha256', $decryptedData, true);
         if (!hash_equals($hash, $recalculatedHash)) {
-            throw new Exception('Hash verification failed');
+            throw new \Exception('Hash verification failed');
         }
         return json_decode($decryptedData, true);
     }

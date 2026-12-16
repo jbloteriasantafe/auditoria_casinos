@@ -149,6 +149,7 @@ class AutoexclusionController extends Controller
         })->toArray();
       }
 
+      //Son arreglos, hay una doble dereferencia que no agarra el linter
       $frontend_origen_map = array_flip(array_merge($plataformas_deportivas,$plataformas,$casinos));
 
       $sort_order = function ($v, $k) use ($plataformas_deportivas, $plataformas, $casinos) {
@@ -1274,7 +1275,7 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response && $r->status == 422){
-          return $this->errorsFailResponse($json_response,$json_response,422);
+          return $this->errorsFailResponse($json_response,$json_response);
         }
         return response()->json(['message' => "API ERROR ".$r->status,'body' => $r->body],422);
     }
@@ -1309,7 +1310,7 @@ class AutoexclusionController extends Controller
         Log::warning('API error', ['status' => $r->status, 'body' => $r->body]);
         $json_response = $r->json();
         if($json_response && $r->status == 422){
-          return $this->errorsFailResponse($json_response,$json_response,422);
+          return $this->errorsFailResponse($json_response,$json_response);
         }
         return response()->json(['message' => "API ERROR ".$r->status,'body' => $r->body],422);
     }
@@ -1325,6 +1326,9 @@ class AutoexclusionController extends Controller
   }
     
   public function importarMasivo(Request $request){
+    throw new \RuntimeException('Sin implementar');
+    //@TODO: reimplementar si es necesario..
+    /*
         $user = UsuarioController::getInstancia()->buscarUsuario(session('id_usuario'))['usuario'];
         
         Validator::make($request->all(), [
@@ -1350,13 +1354,6 @@ class AutoexclusionController extends Controller
                  return response()->json(['id_casino' => 'No tiene acceso a esa plataforma'], 422);
             }
         }
-        
-        // Allowed platforms for mass import
-        /*
-        if ($id_plataforma != 1 && $id_plataforma != 2) {
-             return response()->json(['id_casino' => 'Solo implementado para Plataforma 1 y 2 por el momento.'], 422);
-        }
-        */
 
         if(!is_null($id_plataforma)){
             if(!$this->existePlataforma($id_plataforma)){
@@ -1877,6 +1874,7 @@ class AutoexclusionController extends Controller
                 'detalles_cubiertas' => $lista_cubiertas
             ]
         ], 200);
+        */
     }
 
   public function destruirPapel(Request $request){
