@@ -218,7 +218,16 @@ class AutoexclusionController extends Controller
   //viven en su propia tabla con ids >= 1001 (rangos disjuntos). La lista blanca se valida acá.
   private function existePlataforma($id_plataforma){
     return !is_null(Plataforma::find($id_plataforma))
-        || NotasUnificadasController::esPlataformaDeportiva($id_plataforma);
+        || NotasUnificadasController::esPlataformaDeportiva($id_plataforma)
+        || $this->plataformas_especiales()->has($id_plataforma);
+  }
+
+  //DGCyB lo maneja cualquiera que cargue/modifique AEs; el resto de las plataformas exige aym_ae_plataformas
+  private function puedeAccederPlataforma($user,$id_plataforma){
+    if($this->plataformas_especiales()->has($id_plataforma)){
+      return $user->tienePermiso('agregar_ae') || $user->tienePermiso('modificar_ae') || $user->tienePermiso('aym_ae_plataformas');
+    }
+    return $user->tienePermiso('aym_ae_plataformas');
   }
 
   public function _buscarAutoexcluidos($filtros,$page,$per_page,$user,$sort_by,$columns){
@@ -1337,7 +1346,7 @@ class AutoexclusionController extends Controller
             if(!is_null($id_casino) && !$user->usuarioTieneCasino($id_casino)){
                  return response()->json(['id_casino' => 'No tiene acceso a ese casino'], 422);
             }
-            if(!is_null($id_plataforma) && !$user->tienePermiso('aym_ae_plataformas')){
+            if(!is_null($id_plataforma) && !$this->puedeAccederPlataforma($user,$id_plataforma)){
                  return response()->json(['id_casino' => 'No tiene acceso a esa plataforma'], 422);
             }
         }
@@ -1507,6 +1516,9 @@ class AutoexclusionController extends Controller
                 // Remove BOM if present (EF BB BF)
                 $h = preg_replace('/^\xEF\xBB\xBF/', '', $h);
                 $h = $F_UTF8($h);
+                // Con BOM delante, fgetcsv no reconoce la comilla de apertura del primer campo
+                // y lo devuelve con las comillas literales ('"fecha_ae"'): se las sacamos acá.
+                $h = trim(trim($h), '"');
                 return mb_strtolower(trim($h), 'UTF-8');
             }, $header);
             
@@ -1665,6 +1677,9 @@ class AutoexclusionController extends Controller
                      foreach($existentes_ae as $ae_hist) {
                          //Solo debería haber un ae_estado por autoexcluido, ademas al hacerlo por Model limpiamos los que estan deleteados
                          $latest_state = AE\EstadoAE::where('id_autoexcluido', $ae_hist->id_autoexcluido)
+                         ->where('es_autoexclusion',1)//Saco las exclusiones forzosas, no se tienen que contar como AE
+                         ->whereNull('deleted_at')
+                         ->orderBy('id_estado','desc')
                          ->first();
 
                          if ($latest_state) {

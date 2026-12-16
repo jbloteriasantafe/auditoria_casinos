@@ -31,21 +31,39 @@ class Autoexcluido extends Model
     self::observe(new \App\Observers\FullObserver());
   }
   
+  public function getEsPrimerAeAttribute(){
+    $e = $this->estado;
+    if(!$e){
+      return null;
+    }
+    if(!$e->es_autoexclusion){
+      return null;
+    }
+    if(!isset($this->nro_dni) || $this->nro_dni === null){
+      return null;
+    }
+    if($e->resolucion == 'EXCLUSIÓN'){
+      return null;
+    }
+
+    $primer_ae = Autoexcluido::where('nro_dni','=',$this->nro_dni)
+    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
+    ->where('ae_estado.es_autoexclusion',1)
+    ->whereNull('ae_datos.deleted_at')
+    ->whereNull('ae_estado.deleted_at')
+    ->orderBy('fecha_ae','asc')
+    ->first();
+    
+    //Si no hay autoexclusión, la que estamos actualmente es la primera
+    return $primer_ae === null || ($primer_ae->id_autoexcluido == $this->id_autoexcluido);
+  }
+  
   public function getTableName(){
     return $this->table;
   }
 
   public function getId(){
     return $this->{$this->primaryKey};
-  }
-
-  public function getEsPrimerAeAttribute(){
-    $primer_ae = Autoexcluido::where('nro_dni','=',$this->nro_dni)
-    ->join('ae_estado','ae_estado.id_autoexcluido','=','ae_datos.id_autoexcluido')
-    ->orderBy('fecha_ae','asc')
-    ->first();
-    //Si no hay autoexclusión, la que estamos actualmente es la primera
-    return $primer_ae === null || ($primer_ae->id_autoexcluido == $this->id_autoexcluido);
   }
 
   /* Res 983
@@ -120,6 +138,7 @@ class Autoexcluido extends Model
       self::$nombres_estado_descripcion = self::$nombres_estado_descripcion ?? NombreEstadoAutoexclusion::all()->keyBy('descripcion');
       self::$nombres_estado_id = self::$nombres_estado_id ?? self::$nombres_estado_descripcion->values()->keyBy('id_nombre_estado');
       $estado = $this->estado;
+      $es_primer_ae = $this->es_primer_ae;
       $resolucion = $estado->resolucion;
       $nombre_estado = self::$nombres_estado_id[$estado->id_nombre_estado]->descripcion;
 
@@ -137,7 +156,7 @@ class Autoexcluido extends Model
               return self::$nombres_estado_descripcion['Vencido']->id_nombre_estado;
           }
 
-          if($this->es_primer_ae){
+          if($es_primer_ae !== null && $es_primer_ae){
               if($nombre_estado == 'Vigente' || $nombre_estado == 'RES.983 - Verificado'){
                   //Se le paso la fecha para finalizar, para a renovado
                   if($hoy > $estado->fecha_vencimiento){
@@ -172,7 +191,7 @@ class Autoexcluido extends Model
                   return self::$nombres_estado_descripcion[$nombre_estado]->id_nombre_estado;
               }
           }
-          else{
+          else if($es_primer_ae !== null && !$es_primer_ae){
               if($nombre_estado == 'Vigente' || $nombre_estado == 'RES.983 - Verificado'){
                   return self::$nombres_estado_descripcion['Vigente']->id_nombre_estado;
               }
@@ -190,6 +209,9 @@ class Autoexcluido extends Model
                   return self::$nombres_estado_descripcion[$nombre_estado]->id_nombre_estado;
               }
           }
+          else{
+            throw new \RuntimeException('AE con resolución 983 sin es_primer_ae '.$this->id_autoexcluido);
+          }
       }
       else if($resolucion == env('NOMBRE_NUEVA_RESOLUCION','494')){
           //En la nueva resolución la primer AE es directamente mas corta y las fechas
@@ -206,6 +228,18 @@ class Autoexcluido extends Model
               return self::$nombres_estado_descripcion['Vencido']->id_nombre_estado;
           }
           return self::$nombres_estado_descripcion[$nombre_estado]->id_nombre_estado;
+      }
+      else if($resolucion == 'EXCLUSIÓN'){
+          if($nombre_estado == 'Vencido'){
+              return self::$nombres_estado_descripcion['Vencido']->id_nombre_estado;
+          }
+          if($nombre_estado == 'Pendiente de val.' || $nombre_estado == 'RES.983 - Pendiente'){
+              return self::$nombres_estado_descripcion['Vigente']->id_nombre_estado;
+          }
+          if($hoy > $estado->fecha_cierre_ae){
+              return self::$nombres_estado_descripcion['Vencido']->id_nombre_estado;
+          }
+          return self::$nombres_estado_descripcion['Vigente']->id_nombre_estado;
       }
       else{
           error_log(__FILE__.":".__LINE__." Resolucion no implementada: AE {$this->id_autoexcluido} R{$resolucion} Estado {$nombre_estado} DNI {$this->nro_dni} Fecha {$estado->fecha_ae}");

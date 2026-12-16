@@ -1998,6 +1998,8 @@
                 { descripcion: '{{ $est->descripcion }}', color: '{{ $est->color }}' },
             @endforeach
             ];
+        // Colores de TODOS los estados (también deshabilitados) para pintar el badge de notas que quedaron en uno.
+        var COLORES_ESTADO = {!! json_encode(\App\Models\NotaEstado::pluck('color', 'descripcion')) !!};
         var TRANSICIONES_ESTADO = {
             funcionario1: {
                 @foreach(\App\Models\NotaEstado::transicionesFuncionario1() as $desde => $destinos)

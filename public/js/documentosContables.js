@@ -13283,7 +13283,9 @@ $(document).on("click", "#guardarRegistroSeguros", function (e) {
     valid
   );
 
-  valid = validarCampoNum(
+  // La póliza es un identificador (puede tener ~30 dígitos o ceros a la
+  // izquierda): se valida y se envía como texto, sin parsear a número.
+  valid = validarCampo(
     "input[name='poliza_Seguros']",
     ".col-md-4",
     "La Póliza es requerida",
@@ -13312,7 +13314,7 @@ $(document).on("click", "#guardarRegistroSeguros", function (e) {
     let escapeSelector = function(str) { return str.replace(/\[/g, "\\[").replace(/\]/g, "\\]"); };
     let $inp = $form.find(`[name="${escapeSelector(p.name)}"]`).filter(function() { return $(this).val() === p.value; }).first();
     let val = p.value;
-    if ($inp.length > 0) {
+    if ($inp.length > 0 && p.name !== "poliza_Seguros") {
       let isDate = $inp.hasClass("datepicker") || $inp.hasClass("pago-fecha") || p.name.toLowerCase().includes("fecha") || p.name === "periodo" || $inp.attr("placeholder") === "yyyy-mm-dd";
       let dataNum = $inp.data("num");
       let numflex = $inp.data("_numflex_dec");

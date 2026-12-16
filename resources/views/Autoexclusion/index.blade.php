@@ -100,6 +100,13 @@ input[required], select[required]{
 .bloque-azul .badge    { background-color:#0288d1; }
 .bloque-amarillo .badge{ background-color:#f9a825; }
 .bloque-rojo .badge    { background-color:#c62828; }
+
+select[readonly]  {
+  pointer-events: none;
+}
+select[disabled]  {
+  pointer-events: none;
+}
 </style>
 @endsection
 

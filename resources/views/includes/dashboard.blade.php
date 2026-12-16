@@ -449,6 +449,13 @@ if (\App\Http\Controllers\NotasMetricasController::puedeVerMetricas($usuario['us
     'algun_permiso' => ['ver_notas_unificadas'],
   ];
 }
+// Central de Importaciones: por ahora solo superusuario (Auditoria -> Importaciones)
+if (\App\Http\Controllers\CentralImportacionesController::puedeVer($usuario['usuario'])) {
+  $auditoria_hijos['Importaciones']['hijos']['Central'] = [
+    'link' => '/centralImportaciones',
+    'algun_permiso' => ['ver_seccion_importaciones'],
+  ];
+}
 $opciones = [
   'Gestion' => [
     'hijos' => $gestion_hijos,

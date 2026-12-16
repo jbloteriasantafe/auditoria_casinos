@@ -6105,7 +6105,7 @@ Al ir disminuyendo quiere decir que se recurrieron cada vez menos recursos propi
                   </div>
                   <div class="col-md-4">
                     <h5>Número de póliza</h5>
-                    <input type="text" class="form-control" id="poliza_Seguros" name="poliza_Seguros">
+                    <input type="text" class="form-control" id="poliza_Seguros" name="poliza_Seguros" maxlength="50">
                   </div>
                   <div class="col-md-4">
                     <h5>Monto Asegurado</h5>
@@ -6127,8 +6127,8 @@ Al ir disminuyendo quiere decir que se recurrieron cada vez menos recursos propi
                 <div class="col-md-6" >
                   <h5>Estado</h5>
                   <select name="estado_Seguros" class="form-control" id="estado_Seguros">
+                    <option value="1" selected>VIGENTE</option>
                     <option value="0">VENCIDO</option>
-                    <option value="1">VIGENTE</option>
 
                   </select>
                 </div>
