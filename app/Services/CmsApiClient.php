@@ -165,7 +165,7 @@ class CmsApiClient
      *                'headers' => HTTP headers (name => value), 'body' => HTTP body]
      */
 
-    private function time(): int{
+    public function time(): int{
         return (new \DateTimeImmutable('now', new \DateTimeZone('-03:00')))->getTimestamp();
     }
     public function prepare($method, array $options = [])
