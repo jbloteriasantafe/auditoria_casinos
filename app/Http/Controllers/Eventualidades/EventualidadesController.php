@@ -96,13 +96,23 @@ class EventualidadesController extends Controller
     public function guardarEventualidad(Request $request)
     {
         // borrador = "guardado temporal" → estado 0 (sin terminar), validación relajada.
-        $borrador   = (int) $request->input('borrador') === 1;
-        $idBorrador = $request->input('id_borrador') ?: null;
+        $idEditar   = $request->input('id_editar') ?: null;   // edición de admin sobre una ya generada
+        // La edición siempre es un guardado final (nunca vuelve a borrador).
+        $borrador   = !$idEditar && (int) $request->input('borrador') === 1;
+        $idBorrador = $idEditar ? null : ($request->input('id_borrador') ?: null);
+
+        if ($idEditar && !$this->esAdministrador()) {
+            return response()->json(['success' => false, 'error' => 'Sin permiso para editar eventualidades'], 403);
+        }
 
         // El encabezado (casino, turno, fecha) es obligatorio siempre (columnas NOT NULL).
         // El resto: relajado en borrador, completo en el guardado final.
         $reglas = [
-            'fecha_toma'                   => 'required|date',
+            // Al crear: sólo desde 2 días atrás hasta 2 días adelante (inclusive, día completo).
+            // Al editar (admin): sin límite de fecha.
+            'fecha_toma'                   => $idEditar ? 'required|date'
+                                              : 'required|date|after_or_equal:'.date('Y-m-d 00:00:00', strtotime('-2 days'))
+                                                .'|before_or_equal:'.date('Y-m-d 23:59:59', strtotime('+2 days')),
             'turno'                        => 'required|integer',
             'horario'                      => 'nullable|string|max:50',
             'id_casino'                    => 'required|exists:casino,id_casino',
@@ -148,8 +158,21 @@ class EventualidadesController extends Controller
                 return response()->json(['success' => false, 'error' => 'Falta responder algún procedimiento del casino'], 422);
             }
 
-            // Crear nueva, o continuar un borrador existente (sólo propio y en estado 0).
-            if ($idBorrador) {
+            // Crear nueva, continuar un borrador existente (sólo propio y en estado 0),
+            // o editar una ya generada/firmada (sólo admin, nunca visada).
+            $archivoFirmadoABorrar = null;
+            if ($idEditar) {
+                $ev = Eventualidad::lockForUpdate()->find($idEditar);
+                if (!$ev || !in_array((int)$ev->estado_eventualidad, [1, 2], true)) {
+                    DB::rollBack();
+                    return response()->json(['success' => false, 'error' => 'Sólo se pueden editar eventualidades generadas o firmadas (no visadas).'], 422);
+                }
+                // Si estaba firmada, el PDF firmado deja de corresponder: se borra y hay que firmarla de nuevo.
+                if ($ev->id_archivo) {
+                    $archivoFirmadoABorrar = $ev->id_archivo;
+                    $ev->id_archivo = null;
+                }
+            } elseif ($idBorrador) {
                 $ev = Eventualidad::find($idBorrador);
                 if (!$ev || (int)$ev->estado_eventualidad !== 0 || $ev->id_usuario_generador != $userId) {
                     DB::rollBack();
@@ -170,7 +193,7 @@ class EventualidadesController extends Controller
             $ev->boletin_adjunto      = $request->boletin_adjunto;
             $ev->observaciones        = $request->observaciones;
             $ev->otros_fiscalizadores = $request->otros_fiscalizadores;
-            $ev->estado_eventualidad  = $borrador ? 0 : 1; // 0 = sin terminar (borrador), 1 = generado
+            $ev->estado_eventualidad  = $borrador ? 0 : 1; // 0 = sin terminar (borrador), 1 = generado (también tras editar)
             $ev->save();
 
             $mapaEstado = ['✔' => 'realizado', '*' => 'no_realizado'];
@@ -189,6 +212,13 @@ class EventualidadesController extends Controller
             $ev->procedimientosRealizados()->sync($sync);
 
             DB::commit();
+
+            // Borrado del PDF firmado recién después del commit (si la BD falla, el archivo queda).
+            if ($archivoFirmadoABorrar) {
+                Storage::disk('public')->delete("EventualidadesAFirmar/{$archivoFirmadoABorrar}");
+                Storage::disk('public')->delete("EventualidadesFirmadas/{$archivoFirmadoABorrar}");
+            }
+
             return response()->json(['success' => true, 'id' => $ev->id_eventualidades, 'borrador' => $borrador]);
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -207,6 +237,34 @@ class EventualidadesController extends Controller
         if (!$ev || (int)$ev->estado_eventualidad !== 0 || $ev->id_usuario_generador != $userId) {
             return response()->json(['error' => 'Borrador no encontrado'], 404);
         }
+        return response()->json($this->datosFormulario($ev));
+    }
+
+    /**
+     * Devuelve los datos de una eventualidad generada o firmada (estado 1/2) para que un
+     * administrador la edite. Las visadas (3) no se editan.
+     */
+    public function obtenerParaEditar($id)
+    {
+        if (!$this->esAdministrador()) {
+            return response()->json(['error' => 'Sin permiso para editar eventualidades'], 403);
+        }
+        $ev = Eventualidad::with('procedimientosRealizados')->find($id);
+        if (!$ev || !in_array((int)$ev->estado_eventualidad, [1, 2], true)) {
+            return response()->json(['error' => 'Eventualidad no editable'], 404);
+        }
+        return response()->json($this->datosFormulario($ev));
+    }
+
+    private function esAdministrador()
+    {
+        $u = Usuario::find(session('id_usuario'));
+        return $u && $u->roles->pluck('descripcion')
+            ->intersect(['ADMINISTRADOR','SUPERUSUARIO'])->isNotEmpty();
+    }
+
+    private function datosFormulario(Eventualidad $ev)
+    {
         $procs = [];
         foreach ($ev->procedimientosRealizados as $p) {
             $procs[$p->id_procedimiento] = [
@@ -214,8 +272,10 @@ class EventualidadesController extends Controller
                 'observacion' => $p->pivot->observacion,
             ];
         }
-        return response()->json([
+        return [
             'id'                   => $ev->id_eventualidades,
+            'estado'               => (int) $ev->estado_eventualidad,
+            'firmada'              => (bool) $ev->id_archivo,
             'id_casino'            => $ev->id_casino,
             'id_turno'             => $ev->id_turno,
             'fecha_toma'           => $ev->fecha_toma,
@@ -226,7 +286,7 @@ class EventualidadesController extends Controller
             'observaciones'        => $ev->observaciones,
             'otros_fiscalizadores' => $ev->otros_fiscalizadores,
             'procedimientos'       => $procs,
-        ]);
+        ];
     }
 
 

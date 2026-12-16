@@ -35,7 +35,7 @@ class AutoexclusionController extends Controller
     const ANIO_MINIMO_FECHA_AE = 2010;
 
     //Se incrementa cuando cambia lo que se guarda en ae_bd_cargas.data (igual que en las descargas).
-    const VERSION_LOG_CARGA = 1;
+    const VERSION_LOG_CARGA = 2;//v2: masivo guarda inicio/ids/errores, alta_individual guarda id_autoexcluido, nuevo origen 'api'
 
     private static $atributos = [];
 
@@ -1377,6 +1377,8 @@ class AutoexclusionController extends Controller
         $lista_cubiertas = []; // La fecha del archivo cae dentro de la cobertura de una AE previa
         
         $errores_detalle = [];
+        $ids_cargados = [];//Para el log: qué AEs entraron con este archivo
+        $inicio_log = \Carbon\Carbon::now()->format('Y-m-d\TH:i:s.uP');
 
         $F_CARBON_FECHA = function($fecha){
           $ret = null;
@@ -1822,6 +1824,7 @@ class AutoexclusionController extends Controller
                       $contacto->id_autoexcluido = $ae_bd->id_autoexcluido;
                       $contacto->save();
                       $this->setearEstado($ae_bd, $estado_ae);
+                      $ids_cargados[] = $ae_bd->id_autoexcluido;
                     }
 
                     $cant_procesados++;
@@ -1850,6 +1853,9 @@ class AutoexclusionController extends Controller
 
         $this->_logearCarga('importacion_masiva', [
             'archivo'        => $archivo->getClientOriginalName(),
+            'inicio'         => $inicio_log,
+            'ids'            => self::comprimirIds($ids_cargados),
+            'errores_detalle'=> array_slice($errores_detalle,0,200),
             'id_casino'      => $id_casino,
             'id_plataforma'  => $id_plataforma,
             'nuevas'         => count($lista_nuevas),

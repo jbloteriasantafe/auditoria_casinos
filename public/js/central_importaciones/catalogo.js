@@ -143,8 +143,8 @@ window.CI = window.CI || {};
     // BOLDT MTM: 001_ = Melincué, 002_ = Santa Fe; primera fecha = producción
     { re: /^00([12])_\D*(\d{8})/, f: (m) => ({ id_casino: +m[1], fecha: f8(m[2]) }) },
     { re: /^00([12])_/, f: (m) => ({ id_casino: +m[1] }) },
-    // Bingo Rosario: "Resumen Sesion Jugadas 08-03-2020.csv"
-    { re: /Resumen Sesion Jugadas (\d{2}-\d{2}-\d{4})/i, f: (m) => ({ tipo: 'bingo', fecha: fechaLibre(m[1]) }) },
+    // Bingo Rosario: "Resumen Sesion Jugadas 08-03-2020.csv" / "ResumenSesionBingo 29-11-2026.csv"
+    { re: /Resumen\s*Sesion\s*(?:Jugadas|Bingo)?\s*(\d{1,2}-\d{1,2}-\d{4})/i, f: (m) => ({ tipo: 'bingo', fecha: fechaLibre(m[1]) }) },
   ];
   // Pista de moneda en nombres viejos (beneficios BOLDT/Rosario, mesas sin código)
   const MONEDA_EN_NOMBRE = [

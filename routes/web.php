@@ -614,6 +614,7 @@ Route::group(['prefix' => 'eventualidades', 'middleware' => 'tiene_permiso:ver_s
   Route::get('obtenerSector/{id_sector}', 'SectorController@obtenerSector');
   Route::post('guardarEventualidad', 'Eventualidades\EventualidadesController@guardarEventualidad');
   Route::get('borrador/{id}', 'Eventualidades\EventualidadesController@obtenerBorrador');
+  Route::get('editar/{id}', 'Eventualidades\EventualidadesController@obtenerParaEditar');
   Route::get('pdf/{id}', 'Eventualidades\EventualidadesController@PDF');
   Route::get('obtenerTurnos/{id_casino}', 'Eventualidades\EventualidadesController@obtenerTurnos');
   Route::get('ultimas', 'Eventualidades\EventualidadesController@ultimasIntervenciones');
@@ -1619,6 +1620,11 @@ Route::group(['prefix' => 'autoexclusion', 'middleware' => 'tiene_permiso:ver_se
     Route::get('eliminar', 'Autoexclusion\AutoexclusionController@eliminar');
     Route::get('deseliminar', 'Autoexclusion\AutoexclusionController@deseliminar');
   });
+
+  Route::get('logCargas/altas',function(){ return response()->json(['error' => 'Sin implementar o a deprecar'],500); });//'Autoexclusion\LogsCargaAEController@altas');
+  Route::get('logCargas/cargas',function(){ return response()->json(['error' => 'Sin implementar o a deprecar'],500); });//''Autoexclusion\LogsCargaAEController@cargas_listado');
+  Route::get('logCargas/masivo/{id_carga}',function(){ return response()->json(['error' => 'Sin implementar o a deprecar'],500); });//''Autoexclusion\LogsCargaAEController@detalle_masivo');
+  Route::get('logCargas/historial/{id_autoexcluido}',function(){ return response()->json(['error' => 'Sin implementar o a deprecar'],500); });//''Autoexclusion\LogsCargaAEController@historial');
 
   Route::get('/noticias', 'Autoexclusion\AutoexclusionController@indexNoticias');
   Route::post('destruirPapel', 'Autoexclusion\AutoexclusionController@destruirPapel');
